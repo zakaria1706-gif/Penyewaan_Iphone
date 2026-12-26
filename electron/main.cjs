@@ -677,6 +677,9 @@ async function createRental(event, { token, rental }) {
   const scheduleMode = 'time'
   const startAt = validDateTime(rental.start_at, 'Waktu mulai')
   const dueAt = validDateTime(rental.due_at, 'Waktu jatuh tempo')
+  if (!rentalDomain.canUseRentalStartTime(startAt, currentDateTimeKey(), session.role)) {
+    throw new Error('Hanya admin yang dapat mencatat waktu mulai sewa sebelum waktu sekarang.')
+  }
   const start = validDate(startAt.slice(0, 10), 'Tanggal mulai')
   const due = validDate(dueAt.slice(0, 10), 'Tanggal jatuh tempo')
   const durationMinutes = rentalDomain.calculateRentalMinutes(startAt, dueAt)

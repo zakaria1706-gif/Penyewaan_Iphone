@@ -54,6 +54,12 @@ export function validateLocalDateTime(value) {
   return value
 }
 
+export function canUseRentalStartTime(startAt, now, role) {
+  dateTimeValue(startAt)
+  dateTimeValue(now)
+  return role === 'admin' || startAt >= now
+}
+
 export function calculateRentalMinutes(startAt, dueAt) {
   const minutes = (dateTimeValue(dueAt) - dateTimeValue(startAt)) / (60 * 1000)
   if (minutes < 1) throw new RangeError('Hourly rental must last at least one minute.')

@@ -388,7 +388,7 @@ function UnitOption({ device }) {
   return <>{device.model} · {device.capacity_gb} GB · {device.color} · IMEI {device.imei} ({device.battery_health}% baterai)</>
 }
 
-function NewRental({ data, execute, token, busy, onSelectRental, notify, prefill, onComplete }) {
+function NewRental({ data, execute, token, role, busy, onSelectRental, notify, prefill, onComplete }) {
   const [customerId, setCustomerId] = useState(prefill ? String(prefill.customer_id) : '')
   const [deviceId, setDeviceId] = useState(prefill ? String(prefill.device_id) : '')
   const [reservationId, setReservationId] = useState(prefill?.id || null)
@@ -432,9 +432,13 @@ function NewRental({ data, execute, token, busy, onSelectRental, notify, prefill
   const reservationFits = !reservationId || Boolean(reservation && scheduleContains(
     reservation.start_at, reservation.end_at, reservation.schedule_mode, startAt, dueAt, scheduleMode,
   ))
-  const startMin = prefill?.schedule_mode === 'time'
+  const reservationStartMin = prefill?.schedule_mode === 'time'
     ? prefill.start_at
     : prefill ? `${prefill.start_date}T00:00` : localDateTime()
+  const currentDateTime = localDateTime()
+  const startMin = role === 'admin'
+    ? prefill ? reservationStartMin : undefined
+    : reservationStartMin > currentDateTime ? reservationStartMin : currentDateTime
   const startMax = prefill?.schedule_mode === 'time'
     ? prefill.end_at
     : prefill ? `${prefill.end_date}T23:59` : undefined
@@ -485,6 +489,7 @@ function NewRental({ data, execute, token, busy, onSelectRental, notify, prefill
           <TextField label="Potongan harga (Rp)" type="number" min="0" max={subtotal} step="1" value={discountAmount} onChange={(event) => setDiscountAmount(event.target.value)} />
           <TextField label={`Deposit dibayar (maks. ${money(selectedDevice?.deposit_amount || 0)})`} type="number" min="0" max={selectedDevice?.deposit_amount || 0} value={depositPaid} onChange={(event) => setDepositPaid(event.target.value)} />
         </div>
+        {role === 'admin' && <div className="quote-note">Admin dapat mencatat waktu mulai sewa sebelum waktu sekarang. Kasir hanya dapat memilih waktu saat ini atau setelahnya.</div>}
         <TextAreaField label="Catatan perjanjian" value={notes} onChange={(event) => setNotes(event.target.value)} rows="3" maxLength={1500} placeholder="Syarat khusus, kelengkapan, atau catatan serah terima…" />
         {rate <= 0 && <div className="form-error" role="alert">Isi tarif paket {periodLabels[period].toLowerCase()} unit pada menu Unit iPhone sebelum melanjutkan.</div>}
         {!discountValid && <div className="form-error" role="alert">Potongan harus berupa rupiah bulat dan tidak boleh melebihi subtotal sewa.</div>}
@@ -1122,7 +1127,7 @@ function App() {
   switch (page) {
     case 'Unit iPhone': content = user.role === 'admin' ? <Devices data={data} execute={execute} token={user.token} busy={busy} /> : null; break
     case 'Pelanggan': content = user.role === 'admin' ? <Customers data={data} execute={execute} token={user.token} notify={setNotice} busy={busy} /> : null; break
-    case 'Sewa Baru': content = <NewRental data={data} execute={execute} token={user.token} busy={busy} onSelectRental={selectRental} notify={setNotice} prefill={rentalDraft} onComplete={() => setRentalDraft(null)} />; break
+    case 'Sewa Baru': content = <NewRental data={data} execute={execute} token={user.token} role={user.role} busy={busy} onSelectRental={selectRental} notify={setNotice} prefill={rentalDraft} onComplete={() => setRentalDraft(null)} />; break
     case 'Transaksi & Riwayat': content = <Rentals data={data} execute={execute} token={user.token} busy={busy} onSelectRental={selectRental} />; break
     case 'Pengembalian': content = <Returns data={data} execute={execute} token={user.token} notify={setNotice} busy={busy} />; break
     case 'Kalender': content = <><Reservations data={data} execute={execute} token={user.token} busy={busy} onConvert={(reservation) => { setRentalDraft(reservation); setPage('Sewa Baru') }} /><Calendar data={data} onSelectRental={selectRental} /></>; break
@@ -1132,7 +1137,7 @@ function App() {
     case 'Printer Thermal': content = user.role === 'admin' ? <PrinterSettings token={user.token} execute={execute} busy={busy} /> : null; break
     default: content = user.role === 'admin'
       ? <Dashboard data={data} onPage={setPage} onSelectRental={selectRental} />
-      : <NewRental data={data} execute={execute} token={user.token} busy={busy} onSelectRental={selectRental} notify={setNotice} prefill={rentalDraft} onComplete={() => setRentalDraft(null)} />
+      : <NewRental data={data} execute={execute} token={user.token} role={user.role} busy={busy} onSelectRental={selectRental} notify={setNotice} prefill={rentalDraft} onComplete={() => setRentalDraft(null)} />
   }
 
   return <div className={`app-shell ${selectedRental ? 'printing-receipt' : ''}`}>

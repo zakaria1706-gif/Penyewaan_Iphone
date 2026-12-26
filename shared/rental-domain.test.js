@@ -11,6 +11,7 @@ import {
   calculateRentalDays,
   calculateRentalPrice,
   calculateSixHourRentalPrice,
+  canUseRentalStartTime,
   daysLate,
   rentalPackages,
   rangesOverlap,
@@ -40,6 +41,14 @@ test('hourly rental pricing prorates exact minutes and rounds up to whole rupiah
   assert.equal(calculateHourlyRentalPrice(75, 10000), 12500)
   assert.equal(calculateHourlyRentalPrice(1, 10000), 167)
   assert.throws(() => calculateRentalMinutes('2026-03-01T10:00', '2026-03-01T10:00'), /at least one minute/)
+})
+
+test('only admins may use a rental start time earlier than now', () => {
+  const now = '2026-03-01T10:00'
+  assert.equal(canUseRentalStartTime('2026-03-01T09:00', now, 'admin'), true)
+  assert.equal(canUseRentalStartTime('2026-03-01T09:00', now, 'cashier'), false)
+  assert.equal(canUseRentalStartTime(now, now, 'cashier'), true)
+  assert.equal(canUseRentalStartTime('2026-03-01T11:00', now, 'cashier'), true)
 })
 
 test('six-hour rental pricing charges each exact six-hour block', () => {

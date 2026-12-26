@@ -54,6 +54,7 @@ Konfigurasi debug menjalankan Vite dan Electron, lalu menghubungkan debugger ke 
 ## Aturan perhitungan
 
 - Durasi transaksi baru harus tepat sama dengan paket yang dipilih: 1, 6, 12, atau 24 jam.
+- Admin boleh mencatat waktu mulai sewa sebelum waktu sekarang; akun kasir hanya dapat memilih waktu sekarang atau setelahnya.
 - Potongan harga nominal tidak boleh melebihi subtotal sewa; DP dihitung setelah potongan, sedangkan deposit dicatat terpisah.
 - Denda sewa waktu memakai tarif harian yang diprorata per menit keterlambatan.
 - Deposit digunakan terlebih dahulu untuk menutup denda/biaya kerusakan. Sisa deposit dikembalikan; kekurangan biaya tetap tercatat sebagai tagihan.
