@@ -5,9 +5,11 @@ const path = require('node:path')
 const { autoUpdater } = require('electron-updater')
 const { createReportWorkbook } = require('../shared/report-workbook.cjs')
 const { migrateHourlyRentalSchema } = require('../shared/hourly-schema-migration.cjs')
+const { passwordMaterial, resetAdminCredentials, validateNewPassword } = require('../shared/admin-password-recovery.cjs')
 
 const userSessions = new Map()
 const failedLogins = new Map()
+const adminRecoveryFlag = '--recover-admin-password'
 const paymentMethods = new Set(['cash', 'transfer', 'qris', 'card'])
 const deviceStatuses = new Set(['available', 'maintenance', 'damaged', 'lost'])
 const attachmentNamePattern = /^[0-9a-f-]{36}\.(jpg|jpeg|png|webp|pdf)$/i
@@ -17,6 +19,7 @@ let rentalDomain
 let mainWindow
 let transactionQueue = Promise.resolve()
 let updateStatus = { state: 'unavailable' }
+let recoveryCompleted = false
 
 const databasePath = () => path.join(app.getPath('userData'), 'iphone-rental.sqlite')
 const attachmentDirectory = () => path.join(app.getPath('userData'), 'attachments')
@@ -344,18 +347,6 @@ function createSession(event, user) {
   return { token, username: user.username, role: user.role }
 }
 
-function passwordMaterial(password) {
-  const salt = crypto.randomBytes(16).toString('hex')
-  const hash = crypto.scryptSync(password, salt, 64).toString('hex')
-  return { salt, hash }
-}
-
-function validateNewPassword(password) {
-  if (typeof password !== 'string' || password.length < 10 || password.length > 200) {
-    throw new Error('Password harus memiliki 10 sampai 200 karakter.')
-  }
-}
-
 function checkLoginThrottle(username) {
   const key = username.toLowerCase()
   const entry = failedLogins.get(key)
@@ -500,6 +491,18 @@ async function setupAdmin(event, { username, password }) {
     return created
   })
   return createSession(event, user)
+}
+
+async function resetAdminPassword(event, credentials) {
+  if (!app.isPackaged || !process.argv.includes(adminRecoveryFlag) || recoveryCompleted) {
+    throw new Error('Mode pemulihan tidak aktif.')
+  }
+  if (!mainWindow || event.sender.id !== mainWindow.webContents.id) {
+    throw new Error('Pemulihan hanya dapat dilakukan dari jendela aplikasi lokal.')
+  }
+  const result = await transaction(() => resetAdminCredentials(database, credentials))
+  recoveryCompleted = true
+  return result
 }
 
 async function login(event, { username, password }) {
@@ -1024,8 +1027,15 @@ async function backupDatabase(event, { token }) {
 }
 
 function registerIpc() {
-  ipcMain.handle('auth:state', () => ({ setupRequired: !one('SELECT id FROM users LIMIT 1') }))
+  ipcMain.handle('auth:state', () => ({
+    setupRequired: !one('SELECT id FROM users LIMIT 1'),
+    recoveryMode: app.isPackaged
+      && process.argv.includes(adminRecoveryFlag)
+      && !recoveryCompleted
+      && Boolean(one("SELECT id FROM users WHERE role = 'admin'")),
+  }))
   ipcMain.handle('auth:setup-admin', setupAdmin)
+  ipcMain.handle('auth:reset-admin-password', resetAdminPassword)
   ipcMain.handle('auth:login', login)
   ipcMain.handle('auth:logout', async (event, token) => {
     const session = userSessions.get(token)

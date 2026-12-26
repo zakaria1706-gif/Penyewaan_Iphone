@@ -3,6 +3,7 @@ const { contextBridge, ipcRenderer } = require('electron')
 contextBridge.exposeInMainWorld('rentalApi', {
   getAuthState: () => ipcRenderer.invoke('auth:state'),
   setupAdmin: (credentials) => ipcRenderer.invoke('auth:setup-admin', credentials),
+  resetAdminPassword: (credentials) => ipcRenderer.invoke('auth:reset-admin-password', credentials),
   login: (credentials) => ipcRenderer.invoke('auth:login', credentials),
   logout: (token) => ipcRenderer.invoke('auth:logout', token),
   getData: (token) => ipcRenderer.invoke('app:data', token),

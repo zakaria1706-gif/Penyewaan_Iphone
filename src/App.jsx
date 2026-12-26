@@ -130,22 +130,28 @@ function StatusBadge({ value, label }) {
   return <span className={`badge badge-${value}`}>{label || deviceLabels[value] || rentalLabels[value] || value}</span>
 }
 
-function LoginPanel({ setupRequired, onAuthenticated }) {
+function LoginPanel({ setupRequired, recoveryMode, onAuthenticated }) {
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [recoveryComplete, setRecoveryComplete] = useState(false)
 
   const submit = async (event) => {
     event.preventDefault()
     setError('')
-    if (setupRequired && password !== confirmPassword) {
+    if ((setupRequired || recoveryMode) && password !== confirmPassword) {
       setError('Konfirmasi password tidak sama.')
       return
     }
     setBusy(true)
     try {
+      if (recoveryMode) {
+        await window.rentalApi.resetAdminPassword({ username, password })
+        setRecoveryComplete(true)
+        return
+      }
       const session = setupRequired
         ? await window.rentalApi.setupAdmin({ username, password })
         : await window.rentalApi.login({ username, password })
@@ -164,15 +170,23 @@ function LoginPanel({ setupRequired, onAuthenticated }) {
       <div className="auth-foot">Database SQLite lokal <span>•</span> Akses berbasis peran</div>
     </section>
     <section className="auth-panel"><form className="auth-form" onSubmit={submit}>
-      <span className="brand-icon"><ShieldCheck size={21} /></span><div className="eyebrow">{setupRequired ? 'PENYIAPAN PERTAMA' : 'SELAMAT DATANG KEMBALI'}</div>
-      <h2>{setupRequired ? 'Buat akun admin' : 'Masuk ke SewaPhone'}</h2>
-      <p className="muted">{setupRequired ? 'Akun ini menjadi administrator pertama. Simpan password dengan aman.' : 'Gunakan akun admin atau kasir yang telah dibuat.'}</p>
-      <TextField label="Username" autoComplete="username" value={username} onChange={(event) => setUsername(event.target.value)} required minLength={3} maxLength={32} autoFocus />
-      <TextField label="Password" type="password" autoComplete={setupRequired ? 'new-password' : 'current-password'} value={password} onChange={(event) => setPassword(event.target.value)} required minLength={setupRequired ? 10 : 1} maxLength={200} />
-      {setupRequired && <TextField label="Ulangi password" type="password" autoComplete="new-password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} required minLength={10} maxLength={200} />}
+      <span className="brand-icon"><ShieldCheck size={21} /></span><div className="eyebrow">{recoveryMode ? 'PEMULIHAN LOKAL' : setupRequired ? 'PENYIAPAN PERTAMA' : 'SELAMAT DATANG KEMBALI'}</div>
+      <h2>{recoveryMode ? recoveryComplete ? 'Pemulihan selesai' : 'Atur ulang akun admin' : setupRequired ? 'Buat akun admin' : 'Masuk ke SewaPhone'}</h2>
+      <p className="muted">{recoveryMode
+        ? recoveryComplete
+          ? 'Tutup aplikasi, lalu buka SewaPhone secara normal dan masuk dengan username serta password baru.'
+          : 'Mode pemulihan hanya mengubah akun admin pertama. Data penyewaan dan lampiran tidak dihapus.'
+        : setupRequired ? 'Akun ini menjadi administrator pertama. Simpan password dengan aman.' : 'Gunakan akun admin atau kasir yang telah dibuat.'}</p>
+      {!recoveryComplete && <>
+        <TextField label={recoveryMode ? 'Username admin baru' : 'Username'} autoComplete="username" value={username} onChange={(event) => setUsername(event.target.value)} required minLength={3} maxLength={32} autoFocus />
+        <TextField label={recoveryMode ? 'Password baru' : 'Password'} type="password" autoComplete={setupRequired || recoveryMode ? 'new-password' : 'current-password'} value={password} onChange={(event) => setPassword(event.target.value)} required minLength={setupRequired || recoveryMode ? 10 : 1} maxLength={200} />
+        {(setupRequired || recoveryMode) && <TextField label="Ulangi password baru" type="password" autoComplete="new-password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} required minLength={10} maxLength={200} />}
+      </>}
       {error && <div className="form-error" role="alert">{error}</div>}
-      <button className="button primary full" disabled={busy}>{busy ? 'Memproses…' : setupRequired ? 'Buat akun admin' : 'Masuk'} <ArrowRight size={16} /></button>
-      {setupRequired && <p className="security-hint"><CircleHelp size={15} /> Password minimum 10 karakter dan disimpan sebagai hash.</p>}
+      {recoveryComplete
+        ? <button className="button secondary full" type="button" onClick={() => window.close()}>Tutup aplikasi</button>
+        : <button className="button primary full" disabled={busy}>{busy ? 'Memproses…' : recoveryMode ? 'Reset akun admin' : setupRequired ? 'Buat akun admin' : 'Masuk'} <ArrowRight size={16} /></button>}
+      {(setupRequired || recoveryMode) && !recoveryComplete && <p className="security-hint"><CircleHelp size={15} /> Password minimum 10 karakter dan disimpan sebagai hash.</p>}
     </form></section>
   </main>
 }
@@ -1039,7 +1053,7 @@ function App() {
   }, [user?.role])
 
   if (!authState) return <div className="loading-screen"><span className="brand-icon"><Smartphone size={20} /></span>{authError ? <span>{authError}</span> : <span>Menyiapkan SewaPhone…</span>}</div>
-  if (!user || !data) return <LoginPanel setupRequired={authState.setupRequired} onAuthenticated={authenticated} />
+  if (!user || !data) return <LoginPanel setupRequired={authState.setupRequired} recoveryMode={authState.recoveryMode} onAuthenticated={authenticated} />
 
   const selectRental = (rental) => setSelectedRental(rental)
   let content

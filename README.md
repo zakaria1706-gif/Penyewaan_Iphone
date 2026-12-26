@@ -21,6 +21,16 @@ Perintah `npm start` membangun frontend lalu menjalankan aplikasi desktop. `npm 
 - Untuk menerbitkan versi: naikkan `version` di `package.json`, commit dan push perubahan, buat tag yang sama (contoh `v1.0.2`), lalu push tag tersebut. GitHub Actions akan menjalankan tes, membangun installer, dan menerbitkan aset rilis untuk updater.
 - Alur rilis menggunakan repository publik `zakaria1706-gif/Penyewaan_Iphone`. Installer belum ditandatangani sertifikat code-signing, sehingga Windows SmartScreen mungkin menampilkan peringatan saat pertama kali dipasang.
 
+## Pemulihan akun admin
+
+Instal ulang aplikasi tidak menghapus database pengguna, pelanggan, dan transaksi. Jika satu-satunya password admin terlupa, tutup SewaPhone lalu buka Windows Run (`Win+R`) dengan perintah:
+
+```text
+"%LOCALAPPDATA%\Programs\SewaPhone\SewaPhone.exe" --recover-admin-password
+```
+
+Masukkan username admin dan password baru (minimal 10 karakter). Mode ini hanya mereset satu akun admin dan mencatat aktivitas pemulihan; data penyewaan, pelanggan, unit, serta lampiran tetap tersimpan. Setelah berhasil, tutup aplikasi dan buka kembali secara normal. Jalankan pada akun Windows yang sama dengan akun yang menyimpan data SewaPhone.
+
 ## Debug di VS Code
 
 1. Pastikan dependensi sudah terpasang dengan `npm install`.
