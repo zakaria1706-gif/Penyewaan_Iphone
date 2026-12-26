@@ -1,0 +1,145 @@
+const DAY_MS = 24 * 60 * 60 * 1000
+
+function dateValue(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    throw new TypeError('Expected an ISO calendar date.')
+  }
+  const date = new Date(`${value}T00:00:00.000Z`)
+  if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== value) {
+    throw new TypeError('Expected a valid ISO calendar date.')
+  }
+  return date.getTime()
+}
+
+export function calculateRentalDays(startDate, dueDate) {
+  const difference = dateValue(dueDate) - dateValue(startDate)
+  if (difference < 0) throw new RangeError('Due date cannot be before start date.')
+  return Math.max(1, Math.ceil(difference / DAY_MS))
+}
+
+export function calculateRentalPrice(days, period, rate) {
+  if (!Number.isSafeInteger(days) || days < 1 || !Number.isSafeInteger(rate) || rate < 0) {
+    throw new RangeError('Rental duration and rate must be non-negative safe integers.')
+  }
+  let total
+  if (period === 'day') total = days * rate
+  else if (period === 'week') total = Math.ceil(days / 7) * rate
+  else if (period === 'month') total = Math.ceil(days / 30) * rate
+  else throw new TypeError('Unsupported rental period.')
+  if (!Number.isSafeInteger(total)) throw new RangeError('Rental price exceeds the supported amount.')
+  return total
+}
+
+function dateTimeValue(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value)) {
+    throw new TypeError('Expected an ISO local date and time.')
+  }
+  const date = value.slice(0, 10)
+  dateValue(date)
+  const hour = Number(value.slice(11, 13))
+  const minute = Number(value.slice(14, 16))
+  if (hour > 23 || minute > 59) throw new TypeError('Expected a valid local time.')
+  return dateValue(date) + (hour * 60 + minute) * 60 * 1000
+}
+
+export function validateLocalDateTime(value) {
+  dateTimeValue(value)
+  return value
+}
+
+export function calculateRentalMinutes(startAt, dueAt) {
+  const minutes = (dateTimeValue(dueAt) - dateTimeValue(startAt)) / (60 * 1000)
+  if (minutes < 1) throw new RangeError('Hourly rental must last at least one minute.')
+  return minutes
+}
+
+export function minutesLate(dueAt, returnedAt) {
+  return Math.max(0, Math.floor((dateTimeValue(returnedAt) - dateTimeValue(dueAt)) / (60 * 1000)))
+}
+
+export function calculateHourlyRentalPrice(minutes, hourlyRate) {
+  if (!Number.isSafeInteger(minutes) || minutes < 1 || !Number.isSafeInteger(hourlyRate) || hourlyRate < 0) {
+    throw new RangeError('Rental duration and hourly rate must be non-negative safe integers.')
+  }
+  const total = Math.ceil(minutes * hourlyRate / 60)
+  if (!Number.isSafeInteger(total)) throw new RangeError('Rental price exceeds the supported amount.')
+  return total
+}
+
+export function calculateSixHourRentalPrice(minutes, sixHourRate) {
+  if (!Number.isSafeInteger(minutes) || minutes < 360 || minutes % 360 !== 0 || !Number.isSafeInteger(sixHourRate) || sixHourRate < 0) {
+    throw new RangeError('Six-hour rental duration must be a positive multiple of six hours.')
+  }
+  const total = (minutes / 360) * sixHourRate
+  if (!Number.isSafeInteger(total)) throw new RangeError('Rental price exceeds the supported amount.')
+  return total
+}
+
+export function daysLate(dueDate, returnedDate) {
+  const difference = dateValue(returnedDate) - dateValue(dueDate)
+  return Math.max(0, Math.ceil(difference / DAY_MS))
+}
+
+export function calculateLateFee(lateDays, dailyRate) {
+  if (!Number.isSafeInteger(lateDays) || lateDays < 0 || !Number.isSafeInteger(dailyRate) || dailyRate < 0) {
+    throw new RangeError('Late days and daily rate must be non-negative safe integers.')
+  }
+  return lateDays * dailyRate
+}
+
+export function calculateProratedLateFee(lateMinutes, dailyRate) {
+  if (!Number.isSafeInteger(lateMinutes) || lateMinutes < 0 || !Number.isSafeInteger(dailyRate) || dailyRate < 0) {
+    throw new RangeError('Late minutes and daily rate must be non-negative safe integers.')
+  }
+  const fee = Math.ceil(lateMinutes * dailyRate / 1440)
+  if (!Number.isSafeInteger(fee)) throw new RangeError('Late fee exceeds the supported amount.')
+  return fee
+}
+
+function scheduleBounds(start, end, mode) {
+  if (mode === 'all_day') {
+    const startDate = start.slice(0, 10)
+    const endDate = end.slice(0, 10)
+    const startTime = dateValue(startDate)
+    const endTime = dateValue(endDate) + DAY_MS
+    if (endTime <= startTime) throw new RangeError('Schedule end must not be before its start.')
+    return [startTime, endTime]
+  }
+  if (mode === 'time') {
+    const startTime = dateTimeValue(start)
+    const endTime = dateTimeValue(end)
+    if (endTime <= startTime) throw new RangeError('Schedule end must be after its start.')
+    return [startTime, endTime]
+  }
+  throw new TypeError('Unsupported schedule mode.')
+}
+
+export function schedulesOverlap(startA, endA, modeA, startB, endB, modeB) {
+  const [startTimeA, endTimeA] = scheduleBounds(startA, endA, modeA)
+  const [startTimeB, endTimeB] = scheduleBounds(startB, endB, modeB)
+  return startTimeA < endTimeB && startTimeB < endTimeA
+}
+
+export function scheduleContains(outerStart, outerEnd, outerMode, innerStart, innerEnd, innerMode) {
+  const [outerStartTime, outerEndTime] = scheduleBounds(outerStart, outerEnd, outerMode)
+  const [innerStartTime, innerEndTime] = scheduleBounds(innerStart, innerEnd, innerMode)
+  return outerStartTime <= innerStartTime && innerEndTime <= outerEndTime
+}
+
+export function calculateDepositSettlement(depositPaid, lateFee, damageFee) {
+  for (const amount of [depositPaid, lateFee, damageFee]) {
+    if (!Number.isSafeInteger(amount) || amount < 0) throw new RangeError('Amounts must be non-negative safe integers.')
+  }
+  const totalFees = lateFee + damageFee
+  if (!Number.isSafeInteger(totalFees)) throw new RangeError('Fees exceed the supported amount.')
+  const depositDeduction = Math.min(depositPaid, totalFees)
+  return {
+    depositDeduction,
+    refund: depositPaid - depositDeduction,
+    extraDue: totalFees - depositDeduction,
+  }
+}
+
+export function rangesOverlap(startA, endA, startB, endB) {
+  return dateValue(startA) <= dateValue(endB) && dateValue(startB) <= dateValue(endA)
+}

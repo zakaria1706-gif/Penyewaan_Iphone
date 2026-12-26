@@ -1,7 +1,35 @@
 const { contextBridge, ipcRenderer } = require('electron')
 
-contextBridge.exposeInMainWorld('kasirDesktop', {
-  loadData: () => ipcRenderer.invoke('data:load'),
-  saveData: (data) => ipcRenderer.invoke('data:save', data),
-  exportCsv: (payload) => ipcRenderer.invoke('file:export-csv', payload),
+contextBridge.exposeInMainWorld('rentalApi', {
+  getAuthState: () => ipcRenderer.invoke('auth:state'),
+  setupAdmin: (credentials) => ipcRenderer.invoke('auth:setup-admin', credentials),
+  login: (credentials) => ipcRenderer.invoke('auth:login', credentials),
+  logout: (token) => ipcRenderer.invoke('auth:logout', token),
+  getData: (token) => ipcRenderer.invoke('app:data', token),
+  saveDevice: (payload) => ipcRenderer.invoke('device:save', payload),
+  archiveDevice: (payload) => ipcRenderer.invoke('device:archive', payload),
+  saveCustomer: (payload) => ipcRenderer.invoke('customer:save', payload),
+  archiveCustomer: (payload) => ipcRenderer.invoke('customer:archive', payload),
+  createRental: (payload) => ipcRenderer.invoke('rental:create', payload),
+  addPayment: (payload) => ipcRenderer.invoke('rental:payment', payload),
+  processReturn: (payload) => ipcRenderer.invoke('rental:return', payload),
+  createReservation: (payload) => ipcRenderer.invoke('reservation:create', payload),
+  cancelReservation: (payload) => ipcRenderer.invoke('reservation:cancel', payload),
+  createMaintenance: (payload) => ipcRenderer.invoke('maintenance:create', payload),
+  completeMaintenance: (payload) => ipcRenderer.invoke('maintenance:complete', payload),
+  createUser: (payload) => ipcRenderer.invoke('user:create', payload),
+  setUserActive: (payload) => ipcRenderer.invoke('user:active', payload),
+  chooseAttachment: (payload) => ipcRenderer.invoke('file:choose-attachment', payload),
+  openAttachment: (payload) => ipcRenderer.invoke('file:open-attachment', payload),
+  exportExcel: (payload) => ipcRenderer.invoke('file:export-excel', payload),
+  exportReportPdf: (payload) => ipcRenderer.invoke('file:export-report-pdf', payload),
+  backupDatabase: (payload) => ipcRenderer.invoke('file:backup-database', payload),
+  getUpdateStatus: () => ipcRenderer.invoke('updates:status'),
+  checkForUpdates: () => ipcRenderer.invoke('updates:check'),
+  installUpdate: () => ipcRenderer.invoke('updates:install'),
+  onUpdateStatus: (callback) => {
+    const listener = (_event, status) => callback(status)
+    ipcRenderer.on('updates:status', listener)
+    return () => ipcRenderer.removeListener('updates:status', listener)
+  },
 })

@@ -1,0 +1,79 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  calculateHourlyRentalPrice,
+  calculateDepositSettlement,
+  calculateLateFee,
+  calculateProratedLateFee,
+  calculateRentalMinutes,
+  calculateRentalDays,
+  calculateRentalPrice,
+  calculateSixHourRentalPrice,
+  daysLate,
+  rangesOverlap,
+  scheduleContains,
+  schedulesOverlap,
+} from './rental-domain.js'
+
+test('rental duration uses elapsed calendar days and keeps same-day rentals at one day', () => {
+  assert.equal(calculateRentalDays('2026-03-01', '2026-03-01'), 1)
+  assert.equal(calculateRentalDays('2026-03-01', '2026-03-04'), 3)
+})
+
+test('weekly and monthly pricing round up to each started billing period', () => {
+  assert.equal(calculateRentalPrice(8, 'week', 700000), 1400000)
+  assert.equal(calculateRentalPrice(31, 'month', 2000000), 4000000)
+  assert.equal(calculateRentalPrice(3, 'day', 100000), 300000)
+})
+
+test('late fees apply only to days after the due date at the daily rate', () => {
+  assert.equal(daysLate('2026-03-05', '2026-03-05'), 0)
+  assert.equal(daysLate('2026-03-05', '2026-03-08'), 3)
+  assert.equal(calculateLateFee(3, 50000), 150000)
+})
+
+test('hourly rental pricing prorates exact minutes and rounds up to whole rupiah', () => {
+  assert.equal(calculateRentalMinutes('2026-03-01T10:00', '2026-03-01T11:15'), 75)
+  assert.equal(calculateHourlyRentalPrice(75, 10000), 12500)
+  assert.equal(calculateHourlyRentalPrice(1, 10000), 167)
+  assert.throws(() => calculateRentalMinutes('2026-03-01T10:00', '2026-03-01T10:00'), /at least one minute/)
+})
+
+test('six-hour rental pricing charges each exact six-hour block', () => {
+  assert.equal(calculateSixHourRentalPrice(360, 60000), 60000)
+  assert.equal(calculateSixHourRentalPrice(720, 60000), 120000)
+  assert.throws(() => calculateSixHourRentalPrice(359, 60000), /multiple of six hours/)
+  assert.throws(() => calculateSixHourRentalPrice(420, 60000), /multiple of six hours/)
+})
+
+test('hourly rental late fees prorate the daily rate by late minutes', () => {
+  assert.equal(calculateProratedLateFee(60, 24000), 1000)
+  assert.equal(calculateProratedLateFee(1440, 24000), 24000)
+  assert.equal(calculateProratedLateFee(0, 24000), 0)
+})
+
+test('deposit covers charges first, refunds any remainder, and leaves excess due', () => {
+  assert.deepEqual(calculateDepositSettlement(500000, 150000, 100000), {
+    depositDeduction: 250000,
+    refund: 250000,
+    extraDue: 0,
+  })
+  assert.deepEqual(calculateDepositSettlement(100000, 150000, 100000), {
+    depositDeduction: 100000,
+    refund: 0,
+    extraDue: 150000,
+  })
+})
+
+test('availability treats touching reservation dates as a conflict', () => {
+  assert.equal(rangesOverlap('2026-03-01', '2026-03-04', '2026-03-04', '2026-03-06'), true)
+  assert.equal(rangesOverlap('2026-03-01', '2026-03-04', '2026-03-05', '2026-03-06'), false)
+})
+
+test('hourly schedules allow back-to-back bookings and detect real time overlaps', () => {
+  assert.equal(schedulesOverlap('2026-03-01T10:00', '2026-03-01T12:00', 'time', '2026-03-01T12:00', '2026-03-01T13:00', 'time'), false)
+  assert.equal(schedulesOverlap('2026-03-01T10:00', '2026-03-01T12:00', 'time', '2026-03-01T11:59', '2026-03-01T13:00', 'time'), true)
+  assert.equal(schedulesOverlap('2026-03-01T10:00', '2026-03-01T11:00', 'time', '2026-03-01', '2026-03-01', 'all_day'), true)
+  assert.equal(schedulesOverlap('2026-03-01T10:00', '2026-03-01T11:00', 'time', '2026-03-02', '2026-03-02', 'all_day'), false)
+  assert.equal(scheduleContains('2026-03-01', '2026-03-01', 'all_day', '2026-03-01T10:00', '2026-03-01T11:00', 'time'), true)
+})
