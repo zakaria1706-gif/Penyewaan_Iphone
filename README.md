@@ -33,7 +33,7 @@ Konfigurasi debug menjalankan Vite dan Electron, lalu menghubungkan debugger ke 
 
 - Inventaris unit per IMEI: pindai barcode melalui webcam atau input IMEI manual, isi otomatis nilai IMEI yang lolos pemeriksaan digit, dan cegah IMEI ganda; model, kapasitas, warna, nomor seri, kondisi, kesehatan baterai, tarif, deposit, aksesori, dan status tercatat per unit.
 - Data pelanggan: identitas, kontak darurat, alamat, dokumen identitas, status, dan riwayat sewa.
-- Transaksi sewa, DP/pelunasan, deposit, metode pembayaran tunai/transfer/QRIS/kartu, invoice, dan bukti serah terima.
+- Transaksi sewa, DP/pelunasan, deposit, metode pembayaran tunai/transfer/QRIS/kartu, invoice, dan bukti serah terima; nota mendukung cetak thermal 58 mm melalui dialog printer Windows.
 - Tarif sewa per jam yang dihitung proporsional per menit dan paket 6 jam dengan durasi tepat kelipatan 6 jam; denda kedua jenis sewa waktu tetap mengikuti aturan denda keterlambatan umum berbasis tarif harian prorata per menit.
 - Pengembalian unit: pemeriksaan IMEI/aksesori, kondisi, foto, denda, biaya kerusakan, potongan/refund deposit, dan status unit.
 - Reservasi sehari penuh atau rentang tanggal/jam dengan pemeriksaan bentrok, kalender bulanan, dashboard jatuh tempo/terlambat, laporan Excel (.xlsx) dan PDF, serta backup database.

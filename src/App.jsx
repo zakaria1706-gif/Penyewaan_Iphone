@@ -905,6 +905,12 @@ function RentalReceipt({ rental, data, onClose, token, notify }) {
   const device = rental.items[0]
   const paymentRecords = data.payments.filter((payment) => payment.rental_id === rental.id)
   const returnRecord = data.returns.find((record) => record.rental_id === rental.id)
+  const printReceipt = (thermal = false) => {
+    const cleanup = () => document.body.classList.remove('thermal-print')
+    document.body.classList.toggle('thermal-print', thermal)
+    window.addEventListener('afterprint', cleanup, { once: true })
+    window.print()
+  }
   return <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}><section className="receipt-modal">
     <div className="receipt-heading"><div><span className="brand-icon"><Smartphone size={18} /></span><span><b>SEWAPHONE</b><small>INVOICE & BUKTI SERAH TERIMA</small></span></div><button className="icon-button no-print" aria-label="Tutup invoice" onClick={onClose}><X size={18} /></button></div>
     <div className="receipt-title"><h2>{rental.code}</h2><StatusBadge value={rentalStatus(rental)} /></div>
@@ -914,7 +920,7 @@ function RentalReceipt({ rental, data, onClose, token, notify }) {
     {paymentRecords.length > 0 && <div className="receipt-notes"><b>Riwayat pembayaran</b>{paymentRecords.map((payment) => <p key={payment.id}>{dateTimeLabel(payment.paid_at)} · {paymentKindLabels[payment.kind]} · {paymentLabels[payment.method]} · {money(payment.amount)}</p>)}</div>}
     {returnRecord && <div className="receipt-notes"><b>Pengembalian</b><p>{rental.rental_type === 'hourly' ? dateTimeLabel(returnRecord.returned_at) : dateLabel(returnRecord.returned_at)} · {conditionLabels[returnRecord.condition]} · Denda {money(returnRecord.late_fee)} · Kerusakan {money(returnRecord.damage_fee)} · Deposit kembali {money(returnRecord.deposit_refund)}</p>{returnRecord.photo_name && <button className="text-button no-print" onClick={() => openAttachment(token, returnRecord.photo_name, notify)}>Buka foto kondisi</button>}</div>}
     <div className="receipt-signatures"><span>Diserahkan oleh<br /><br />____________________</span><span>Diterima pelanggan<br /><br />____________________</span></div>
-    <div className="button-row no-print"><button className="button primary" onClick={() => window.print()}><Printer size={15} /> Cetak / simpan PDF</button><button className="button secondary" onClick={onClose}>Tutup</button></div>
+    <div className="button-row no-print"><button className="button primary" onClick={() => printReceipt(true)}><Printer size={15} /> Cetak thermal 58 mm</button><button className="button secondary" onClick={() => printReceipt()}><Printer size={15} /> Cetak / simpan PDF</button><button className="button secondary" onClick={onClose}>Tutup</button></div>
   </section></div>
 }
 

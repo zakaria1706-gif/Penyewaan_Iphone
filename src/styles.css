@@ -256,6 +256,7 @@ td small { display: block; margin-top: 4px; color: #9ca5b1; font-size: 9px; }
 }
 @media print {
   @page { margin: 14mm; }
+  @page receipt58 { size: 58mm auto; margin: 2mm; }
   body { min-width: 0; background: #fff; }
   .app-shell.printing-receipt>.main-area { display: none !important; }
   .sidebar, .topbar, .no-print, .toast, .button, .search-box { display: none !important; }
@@ -267,6 +268,35 @@ td small { display: block; margin-top: 4px; color: #9ca5b1; font-size: 9px; }
   .receipt-signatures { margin-top: 30px; }
   .table-scroll { overflow: visible; }
   table { white-space: normal; }
+  body.thermal-print .modal-backdrop { page: receipt58; }
+  body.thermal-print .receipt-modal {
+    box-sizing: border-box;
+    width: 54mm;
+    min-width: 54mm;
+    font-family: Arial, sans-serif;
+    font-size: 9pt;
+  }
+  body.thermal-print .receipt-heading { padding-bottom: 8px; }
+  body.thermal-print .receipt-heading small { font-size: 7pt; }
+  body.thermal-print .receipt-title { gap: 4px; margin: 8px 0; }
+  body.thermal-print .receipt-title h2 { font-size: 11pt; }
+  body.thermal-print .receipt-grid {
+    grid-template-columns: 1fr;
+    gap: 8px;
+    padding: 8px 0;
+  }
+  body.thermal-print .receipt-grid small,
+  body.thermal-print .receipt-grid b,
+  body.thermal-print .receipt-grid span,
+  body.thermal-print .receipt-notes { font-size: 8pt; }
+  body.thermal-print .receipt-notes { padding: 8px 0; }
+  body.thermal-print .receipt-signatures {
+    grid-template-columns: 1fr;
+    gap: 8px;
+    margin-top: 8px;
+    padding: 8px 0;
+    text-align: left;
+  }
 }
 
 :root {
