@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import {
   calculateHourlyRentalPrice,
   calculateDepositSettlement,
+  calculateDiscountedRentalPrice,
+  calculateFixedPackagePrice,
   calculateLateFee,
   calculateProratedLateFee,
   calculateRentalMinutes,
@@ -10,6 +12,7 @@ import {
   calculateRentalPrice,
   calculateSixHourRentalPrice,
   daysLate,
+  rentalPackages,
   rangesOverlap,
   scheduleContains,
   schedulesOverlap,
@@ -44,6 +47,21 @@ test('six-hour rental pricing charges each exact six-hour block', () => {
   assert.equal(calculateSixHourRentalPrice(720, 60000), 120000)
   assert.throws(() => calculateSixHourRentalPrice(359, 60000), /multiple of six hours/)
   assert.throws(() => calculateSixHourRentalPrice(420, 60000), /multiple of six hours/)
+})
+
+test('fixed rental package prices require an exact 1, 6, 12, or 24 hour duration', () => {
+  assert.deepEqual(Object.keys(rentalPackages), ['one_hour', 'six_hour', 'twelve_hour', 'twenty_four_hour'])
+  assert.equal(calculateFixedPackagePrice(720, rentalPackages.twelve_hour.durationMinutes, 90000), 90000)
+  assert.equal(calculateFixedPackagePrice(1440, rentalPackages.twenty_four_hour.durationMinutes, 150000), 150000)
+  assert.throws(() => calculateFixedPackagePrice(719, 720, 90000), /match the selected fixed package/)
+  assert.throws(() => calculateFixedPackagePrice(720, 600, 90000), /Unsupported fixed rental package/)
+})
+
+test('nominal discounts reduce rent subtotal without changing deposit amounts', () => {
+  assert.equal(calculateDiscountedRentalPrice(240000, 40000), 200000)
+  assert.equal(calculateDiscountedRentalPrice(240000, 240000), 0)
+  assert.throws(() => calculateDiscountedRentalPrice(240000, 240001), /no greater than/)
+  assert.throws(() => calculateDiscountedRentalPrice(240000, 100.5), /whole amount/)
 })
 
 test('hourly rental late fees prorate the daily rate by late minutes', () => {

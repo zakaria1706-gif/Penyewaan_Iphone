@@ -1,6 +1,6 @@
-# SewaPhone
+# Aumi Sewa iPhone
 
-SewaPhone adalah aplikasi desktop penyewaan iPhone berbasis Electron dan React. Data disimpan dalam database SQLite lokal dan lampiran identitas/foto disimpan di direktori data aplikasi Electron.
+Aumi Sewa iPhone adalah aplikasi desktop penyewaan iPhone berbasis Electron dan React. Data disimpan dalam database SQLite lokal dan lampiran identitas/foto disimpan di direktori data aplikasi Electron.
 
 ## Menjalankan aplikasi
 
@@ -17,24 +17,25 @@ Perintah `npm start` membangun frontend lalu menjalankan aplikasi desktop. `npm 
 
 - Buat installer Windows 64-bit dengan `npm run dist:win`. File `.exe` akan dibuat di folder `release`; komputer pemakai tidak perlu memasang Node.js.
 - Installer memasang aplikasi untuk pengguna Windows saat ini, membuat shortcut Start Menu/Desktop, dan menjaga database/lampiran di folder data pengguna saat aplikasi diperbarui.
+- Saat berganti nama dari SewaPhone, aplikasi mencari dan memakai database lokal lama yang ada sehingga instalasi baru tidak membuat akun kosong atau menghapus histori.
 - Aplikasi terpasang memeriksa GitHub Releases saat dibuka, mengunduh versi baru otomatis, lalu menampilkan tombol **Pasang** untuk memulai ulang dan menerapkan pembaruan.
-- Untuk menerbitkan versi: naikkan `version` di `package.json`, commit dan push perubahan, buat tag yang sama (contoh `v1.0.2`), lalu push tag tersebut. GitHub Actions akan menjalankan tes, membangun installer, dan menerbitkan aset rilis untuk updater.
+- Untuk menerbitkan versi: naikkan `version` di `package.json`, commit dan push perubahan, buat tag yang sama, lalu push tag tersebut. GitHub Actions akan menjalankan tes, membangun installer, dan menerbitkan aset rilis untuk updater.
 - Alur rilis menggunakan repository publik `zakaria1706-gif/Penyewaan_Iphone`. Installer belum ditandatangani sertifikat code-signing, sehingga Windows SmartScreen mungkin menampilkan peringatan saat pertama kali dipasang.
 
 ## Pemulihan akun admin
 
-Instal ulang aplikasi tidak menghapus database pengguna, pelanggan, dan transaksi. Jika satu-satunya password admin terlupa, tutup SewaPhone lalu buka Windows Run (`Win+R`) dengan perintah:
+Instal ulang aplikasi tidak menghapus database pengguna, pelanggan, dan transaksi. Jika satu-satunya password admin terlupa, tutup aplikasi lalu jalankan file `Aumi Sewa iPhone.exe` dari folder instalasinya melalui Windows Run (`Win+R`) dengan argumen:
 
 ```text
-"%LOCALAPPDATA%\Programs\SewaPhone\SewaPhone.exe" --recover-admin-password
+"%LOCALAPPDATA%\Programs\Aumi Sewa iPhone\Aumi Sewa iPhone.exe" --recover-admin-password
 ```
 
-Masukkan username admin dan password baru (minimal 10 karakter). Mode ini hanya mereset satu akun admin dan mencatat aktivitas pemulihan; data penyewaan, pelanggan, unit, serta lampiran tetap tersimpan. Setelah berhasil, tutup aplikasi dan buka kembali secara normal. Jalankan pada akun Windows yang sama dengan akun yang menyimpan data SewaPhone.
+Masukkan username admin dan password baru (minimal 10 karakter). Mode ini hanya mereset satu akun admin dan mencatat aktivitas pemulihan; data penyewaan, pelanggan, unit, serta lampiran tetap tersimpan. Setelah berhasil, tutup aplikasi dan buka kembali secara normal. Jalankan pada akun Windows yang sama dengan akun yang menyimpan data aplikasi.
 
 ## Debug di VS Code
 
 1. Pastikan dependensi sudah terpasang dengan `npm install`.
-2. Buka folder proyek di VS Code, lalu pilih **Run and Debug** → **SewaPhone: Debug** dan tekan **F5**.
+2. Buka folder proyek di VS Code, lalu pilih **Run and Debug** → **Aumi Sewa iPhone: Debug** dan tekan **F5**.
 3. Breakpoint proses utama Electron bisa dipasang di `electron/main.cjs`; breakpoint UI React bisa dipasang di `src/`.
 
 Konfigurasi debug menjalankan Vite dan Electron, lalu menghubungkan debugger ke proses utama (port 9229) dan renderer (port 9222). Untuk menjalankan tanpa debugger, gunakan `npm run dev`.
@@ -43,20 +44,18 @@ Konfigurasi debug menjalankan Vite dan Electron, lalu menghubungkan debugger ke 
 
 - Inventaris unit per IMEI: pindai barcode melalui webcam atau input IMEI manual, isi otomatis nilai IMEI yang lolos pemeriksaan digit, dan cegah IMEI ganda; model, kapasitas, warna, nomor seri, kondisi, kesehatan baterai, tarif, deposit, aksesori, dan status tercatat per unit.
 - Data pelanggan: identitas, kontak darurat, alamat, dokumen identitas, status, dan riwayat sewa.
-- Transaksi sewa, DP/pelunasan, deposit, metode pembayaran tunai/transfer/QRIS/kartu, invoice, dan bukti serah terima; nota mendukung cetak thermal 58 mm melalui dialog printer Windows.
-- Tarif sewa per jam yang dihitung proporsional per menit dan paket 6 jam dengan durasi tepat kelipatan 6 jam; denda kedua jenis sewa waktu tetap mengikuti aturan denda keterlambatan umum berbasis tarif harian prorata per menit.
+- Transaksi sewa dengan paket tetap 1, 6, 12, atau 24 jam, diskon nominal rupiah, DP/pelunasan, deposit, metode pembayaran tunai/transfer/QRIS/kartu, invoice, dan bukti serah terima.
+- Pengaturan printer thermal Windows untuk kertas 58 atau 80 mm dan pencetakan nota langsung ke printer terpilih. Printer Bluetooth perlu dipasangkan dan ditambahkan di Windows terlebih dahulu.
 - Pengembalian unit: pemeriksaan IMEI/aksesori, kondisi, foto, denda, biaya kerusakan, potongan/refund deposit, dan status unit.
-- Reservasi sehari penuh atau rentang tanggal/jam dengan pemeriksaan bentrok, kalender bulanan, dashboard jatuh tempo/terlambat, laporan Excel (.xlsx) dan PDF, serta backup database.
+- Reservasi paket 1, 6, 12, atau 24 jam dengan pemeriksaan bentrok, kalender bulanan, dashboard jatuh tempo/terlambat, laporan Excel (.xlsx) dan PDF, serta backup database.
 - Akun admin/kasir, password scrypt-hash, pembatasan percobaan login, hak akses, dan catatan aktivitas.
 - Tema gelap kontras lembut, tampilan yang menyesuaikan ukuran layar, dan ukuran jendela awal yang mengikuti area layar komputer.
 
 ## Aturan perhitungan
 
-- Durasi adalah selisih tanggal mulai dan tanggal jatuh tempo; sewa di hari yang sama dihitung minimal satu hari.
-- Paket mingguan dibulatkan ke minggu penuh berikutnya; paket bulanan menggunakan periode 30 hari dan dibulatkan ke bulan penuh berikutnya.
-- Denda paket harian/mingguan/bulanan memakai tarif harian untuk setiap hari kalender setelah tanggal jatuh tempo.
-- Sewa per jam ditagih proporsional per menit; pecahan rupiah dibulatkan ke atas. Denda sewa per jam memakai tarif harian yang diprorata per menit keterlambatan.
-- Paket 6 jam harus berlangsung tepat 6, 12, 18 jam, dan seterusnya. Setiap blok ditagih memakai tarif per 6 jam pada data unit; denda terlambat tetap memakai tarif harian prorata per menit.
+- Durasi transaksi baru harus tepat sama dengan paket yang dipilih: 1, 6, 12, atau 24 jam.
+- Potongan harga nominal tidak boleh melebihi subtotal sewa; DP dihitung setelah potongan, sedangkan deposit dicatat terpisah.
+- Denda sewa waktu memakai tarif harian yang diprorata per menit keterlambatan.
 - Deposit digunakan terlebih dahulu untuk menutup denda/biaya kerusakan. Sisa deposit dikembalikan; kekurangan biaya tetap tercatat sebagai tagihan.
 - Unit hanya dapat disewa/reservasi bila tidak memiliki jadwal yang tumpang tindih. Tanggal yang sama dihitung bentrok.
 

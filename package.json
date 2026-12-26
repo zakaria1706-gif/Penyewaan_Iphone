@@ -1,8 +1,8 @@
 {
   "name": "kasirku-desktop",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "private": true,
-  "author": "SewaPhone",
+  "author": "Aumi Sewa iPhone",
   "type": "module",
   "description": "Aplikasi manajemen penyewaan iPhone berbasis Electron dan React",
   "main": "electron/main.cjs",
@@ -44,7 +44,7 @@
   },
   "build": {
     "appId": "id.sewaphone.desktop",
-    "productName": "SewaPhone",
+    "productName": "Aumi Sewa iPhone",
     "directories": {
       "output": "release"
     },
@@ -67,7 +67,7 @@
           ]
         }
       ],
-      "artifactName": "SewaPhone-Setup-${version}-${arch}.${ext}"
+      "artifactName": "Aumi-Sewa-iPhone-Setup-${version}-${arch}.${ext}"
     },
     "nsis": {
       "oneClick": false,
@@ -75,7 +75,7 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "SewaPhone",
+      "shortcutName": "Aumi Sewa iPhone",
       "installerIcon": "resources/app-icon.ico",
       "uninstallerIcon": "resources/app-icon.ico"
     },

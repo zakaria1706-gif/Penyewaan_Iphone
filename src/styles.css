@@ -184,7 +184,8 @@ td small { display: block; margin-top: 4px; color: #9ca5b1; font-size: 9px; }
 .report-filter { display: flex; align-items: end; gap: 12px; margin-bottom: 14px; }
 .report-filter .field { width: 175px; margin: 0; }
 .report-filter>span { padding-bottom: 9px; color: #8d97a6; font-size: 9px; }
-.report-metrics { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.report-metrics { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.printer-settings { max-width: 620px; }
 .top-device-list>div { display: flex; align-items: center; gap: 10px; padding: 10px 2px; border-bottom: 1px solid #f0f2f5; }
 .top-device-list>div:last-child { border-bottom: 0; }
 .top-device-list b { flex: 1; color: #455267; font-size: 10px; }
@@ -257,6 +258,7 @@ td small { display: block; margin-top: 4px; color: #9ca5b1; font-size: 9px; }
 @media print {
   @page { margin: 14mm; }
   @page receipt58 { size: 58mm auto; margin: 2mm; }
+  @page receipt80 { size: 80mm auto; margin: 3mm; }
   body { min-width: 0; background: #fff; }
   .app-shell.printing-receipt>.main-area { display: none !important; }
   .sidebar, .topbar, .no-print, .toast, .button, .search-box { display: none !important; }
@@ -296,6 +298,11 @@ td small { display: block; margin-top: 4px; color: #9ca5b1; font-size: 9px; }
     margin-top: 8px;
     padding: 8px 0;
     text-align: left;
+  }
+  body.thermal-print[data-thermal-width="80"] .modal-backdrop { page: receipt80; }
+  body.thermal-print[data-thermal-width="80"] .receipt-modal {
+    width: 74mm;
+    min-width: 74mm;
   }
 }
 

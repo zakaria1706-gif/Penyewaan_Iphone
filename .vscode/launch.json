@@ -2,7 +2,7 @@
   "version": "0.2.0",
   "configurations": [
     {
-      "name": "SewaPhone: Electron Main",
+      "name": "Aumi Sewa iPhone: Electron Main",
       "type": "node",
       "request": "attach",
       "address": "127.0.0.1",
@@ -14,7 +14,7 @@
       ]
     },
     {
-      "name": "SewaPhone: Electron Renderer",
+      "name": "Aumi Sewa iPhone: Electron Renderer",
       "type": "pwa-chrome",
       "request": "attach",
       "address": "127.0.0.1",
@@ -29,10 +29,10 @@
   ],
   "compounds": [
     {
-      "name": "SewaPhone: Debug",
+      "name": "Aumi Sewa iPhone: Debug",
       "configurations": [
-        "SewaPhone: Electron Main",
-        "SewaPhone: Electron Renderer"
+        "Aumi Sewa iPhone: Electron Main",
+        "Aumi Sewa iPhone: Electron Renderer"
       ],
       "preLaunchTask": "npm: debug"
     }

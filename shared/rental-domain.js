@@ -1,5 +1,12 @@
 const DAY_MS = 24 * 60 * 60 * 1000
 
+export const rentalPackages = Object.freeze({
+  one_hour: Object.freeze({ durationMinutes: 60, rateField: 'rate_hour', rentalType: 'hourly', label: '1 jam' }),
+  six_hour: Object.freeze({ durationMinutes: 360, rateField: 'rate_six_hour', rentalType: 'hourly', label: '6 jam' }),
+  twelve_hour: Object.freeze({ durationMinutes: 720, rateField: 'rate_twelve_hour', rentalType: 'hourly', label: '12 jam' }),
+  twenty_four_hour: Object.freeze({ durationMinutes: 1440, rateField: 'rate_day', rentalType: 'standard', label: '24 jam' }),
+})
+
 function dateValue(value) {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
     throw new TypeError('Expected an ISO calendar date.')
@@ -51,6 +58,24 @@ export function calculateRentalMinutes(startAt, dueAt) {
   const minutes = (dateTimeValue(dueAt) - dateTimeValue(startAt)) / (60 * 1000)
   if (minutes < 1) throw new RangeError('Hourly rental must last at least one minute.')
   return minutes
+}
+
+export function calculateFixedPackagePrice(minutes, packageMinutes, rate) {
+  if (!Number.isSafeInteger(packageMinutes) || !Object.values(rentalPackages).some((item) => item.durationMinutes === packageMinutes)) {
+    throw new RangeError('Unsupported fixed rental package.')
+  }
+  if (!Number.isSafeInteger(minutes) || minutes !== packageMinutes || !Number.isSafeInteger(rate) || rate < 0) {
+    throw new RangeError('Rental duration must match the selected fixed package.')
+  }
+  return rate
+}
+
+export function calculateDiscountedRentalPrice(subtotal, discountAmount) {
+  if (!Number.isSafeInteger(subtotal) || subtotal < 0
+    || !Number.isSafeInteger(discountAmount) || discountAmount < 0 || discountAmount > subtotal) {
+    throw new RangeError('Discount must be a non-negative whole amount no greater than the rental subtotal.')
+  }
+  return subtotal - discountAmount
 }
 
 export function minutesLate(dueAt, returnedAt) {

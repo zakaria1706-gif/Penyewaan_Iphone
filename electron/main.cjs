@@ -1,10 +1,12 @@
 const { app, BrowserWindow, dialog, ipcMain, screen, shell } = require('electron')
 const crypto = require('node:crypto')
+const fsSync = require('node:fs')
 const fs = require('node:fs/promises')
 const path = require('node:path')
 const { autoUpdater } = require('electron-updater')
 const { createReportWorkbook } = require('../shared/report-workbook.cjs')
 const { migrateHourlyRentalSchema } = require('../shared/hourly-schema-migration.cjs')
+const { migrateProductFeatures } = require('../shared/product-feature-migration.cjs')
 const { passwordMaterial, resetAdminCredentials, validateNewPassword } = require('../shared/admin-password-recovery.cjs')
 
 const userSessions = new Map()
@@ -20,6 +22,20 @@ let mainWindow
 let transactionQueue = Promise.resolve()
 let updateStatus = { state: 'unavailable' }
 let recoveryCompleted = false
+
+const currentUserDataPath = app.getPath('userData')
+const userDataCandidates = [
+  currentUserDataPath,
+  path.join(app.getPath('appData'), 'SewaPhone'),
+  path.join(app.getPath('appData'), 'kasirku-desktop'),
+  path.join(app.getPath('appData'), 'Aumi Sewa iPhone'),
+]
+const existingUserDataPath = userDataCandidates.find((candidate) => (
+  fsSync.existsSync(path.join(candidate, 'iphone-rental.sqlite'))
+))
+if (existingUserDataPath && existingUserDataPath !== currentUserDataPath) {
+  app.setPath('userData', existingUserDataPath)
+}
 
 const databasePath = () => path.join(app.getPath('userData'), 'iphone-rental.sqlite')
 const attachmentDirectory = () => path.join(app.getPath('userData'), 'attachments')
@@ -61,6 +77,7 @@ const schema = `
     rate_month INTEGER NOT NULL CHECK (rate_month >= 0),
     rate_hour INTEGER NOT NULL DEFAULT 0 CHECK (rate_hour >= 0),
     rate_six_hour INTEGER NOT NULL DEFAULT 0 CHECK (rate_six_hour >= 0),
+    rate_twelve_hour INTEGER NOT NULL DEFAULT 0 CHECK (rate_twelve_hour >= 0),
     deposit_amount INTEGER NOT NULL CHECK (deposit_amount >= 0),
     accessories TEXT NOT NULL DEFAULT '',
     base_status TEXT NOT NULL DEFAULT 'available' CHECK (base_status IN ('available', 'maintenance', 'damaged', 'lost')),
@@ -84,8 +101,11 @@ const schema = `
     billing_interval_minutes INTEGER NOT NULL DEFAULT 0 CHECK (billing_interval_minutes IN (0, 360)),
     rental_type TEXT NOT NULL DEFAULT 'standard' CHECK (rental_type IN ('standard', 'hourly')),
     schedule_mode TEXT NOT NULL DEFAULT 'all_day' CHECK (schedule_mode IN ('all_day', 'time')),
+    rental_package TEXT,
     rate_period TEXT NOT NULL CHECK (rate_period IN ('day', 'week', 'month')),
     rate_amount INTEGER NOT NULL CHECK (rate_amount >= 0),
+    subtotal INTEGER NOT NULL DEFAULT 0 CHECK (subtotal >= 0),
+    discount_amount INTEGER NOT NULL DEFAULT 0 CHECK (discount_amount >= 0),
     rent_total INTEGER NOT NULL CHECK (rent_total >= 0),
     deposit_amount INTEGER NOT NULL CHECK (deposit_amount >= 0),
     deposit_paid INTEGER NOT NULL DEFAULT 0 CHECK (deposit_paid >= 0),
@@ -108,6 +128,7 @@ const schema = `
     daily_rate_snapshot INTEGER NOT NULL,
     hourly_rate_snapshot INTEGER NOT NULL DEFAULT 0 CHECK (hourly_rate_snapshot >= 0),
     six_hour_rate_snapshot INTEGER NOT NULL DEFAULT 0 CHECK (six_hour_rate_snapshot >= 0),
+    twelve_hour_rate_snapshot INTEGER NOT NULL DEFAULT 0 CHECK (twelve_hour_rate_snapshot >= 0),
     accessories_snapshot TEXT NOT NULL DEFAULT '',
     UNIQUE (rental_id, device_id)
   );
@@ -173,11 +194,15 @@ const schema = `
     details TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS app_settings (
+    setting_key TEXT PRIMARY KEY,
+    setting_value TEXT NOT NULL
+  );
   CREATE INDEX IF NOT EXISTS idx_rentals_customer ON rentals(customer_id, created_at);
   CREATE INDEX IF NOT EXISTS idx_rentals_dates ON rentals(start_date, due_date, status);
   CREATE INDEX IF NOT EXISTS idx_reservations_device_dates ON reservations(device_id, start_date, end_date, status);
   CREATE INDEX IF NOT EXISTS idx_payments_rental ON payments(rental_id, kind);
-  PRAGMA user_version = 3;
+  PRAGMA user_version = 4;
 `
 
 function all(query, parameters = []) {
@@ -255,6 +280,7 @@ async function initializeDatabase() {
   }
   database.run(schema)
   migrateHourlyRentalSchema(database)
+  migrateProductFeatures(database)
   await persistDatabase()
   rentalDomain = await import('../shared/rental-domain.js')
 }
@@ -403,6 +429,7 @@ function readData(event, token) {
       `SELECT i.*, i.model_snapshot AS model, i.imei_snapshot AS imei,
        i.capacity_snapshot AS capacity_gb, i.color_snapshot AS color,
        i.daily_rate_snapshot AS rate_day, i.six_hour_rate_snapshot AS rate_six_hour,
+       i.twelve_hour_rate_snapshot AS rate_twelve_hour,
        i.accessories_snapshot AS accessories
        FROM rental_items i JOIN devices d ON d.id = i.device_id WHERE i.rental_id = ?`,
       [rental.id],
@@ -543,6 +570,7 @@ async function saveDevice(event, { token, device }) {
     rateDay: integer(device.rate_day, 'Tarif harian'),
     rateHour: integer(device.rate_hour, 'Tarif per jam'),
     rateSixHour: integer(device.rate_six_hour, 'Tarif per 6 jam'),
+    rateTwelveHour: integer(device.rate_twelve_hour, 'Tarif per 12 jam'),
     rateWeek: integer(device.rate_week, 'Tarif mingguan'),
     rateMonth: integer(device.rate_month, 'Tarif bulanan'),
     deposit: integer(device.deposit_amount, 'Deposit'),
@@ -567,14 +595,14 @@ async function saveDevice(event, { token, device }) {
       }
       run(
         `UPDATE devices SET model=?, capacity_gb=?, color=?, imei=?, serial_number=?, condition=?, battery_health=?,
-         rate_day=?, rate_hour=?, rate_six_hour=?, rate_week=?, rate_month=?, deposit_amount=?, accessories=?, base_status=?, notes=? WHERE id=?`,
-        [values.model, values.capacity, values.color, values.imei, values.serial, values.condition, values.battery, values.rateDay, values.rateHour, values.rateSixHour, values.rateWeek, values.rateMonth, values.deposit, values.accessories, values.baseStatus, values.notes, id],
+         rate_day=?, rate_hour=?, rate_six_hour=?, rate_twelve_hour=?, rate_week=?, rate_month=?, deposit_amount=?, accessories=?, base_status=?, notes=? WHERE id=?`,
+        [values.model, values.capacity, values.color, values.imei, values.serial, values.condition, values.battery, values.rateDay, values.rateHour, values.rateSixHour, values.rateTwelveHour, values.rateWeek, values.rateMonth, values.deposit, values.accessories, values.baseStatus, values.notes, id],
       )
     } else {
       run(
-        `INSERT INTO devices (model,capacity_gb,color,imei,serial_number,condition,battery_health,rate_day,rate_hour,rate_six_hour,rate_week,rate_month,deposit_amount,accessories,base_status,notes,created_at)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-        [values.model, values.capacity, values.color, values.imei, values.serial, values.condition, values.battery, values.rateDay, values.rateHour, values.rateSixHour, values.rateWeek, values.rateMonth, values.deposit, values.accessories, values.baseStatus, values.notes, new Date().toISOString()],
+        `INSERT INTO devices (model,capacity_gb,color,imei,serial_number,condition,battery_health,rate_day,rate_hour,rate_six_hour,rate_twelve_hour,rate_week,rate_month,deposit_amount,accessories,base_status,notes,created_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        [values.model, values.capacity, values.color, values.imei, values.serial, values.condition, values.battery, values.rateDay, values.rateHour, values.rateSixHour, values.rateTwelveHour, values.rateWeek, values.rateMonth, values.deposit, values.accessories, values.baseStatus, values.notes, new Date().toISOString()],
       )
     }
     logActivity(session, id ? 'Mengubah unit' : 'Menambahkan unit', 'device', id || insertId())
@@ -642,37 +670,19 @@ async function createRental(event, { token, rental }) {
   const session = requireSession(event, token)
   const customerId = integer(rental.customer_id, 'Pelanggan', { min: 1 })
   const deviceId = integer(rental.device_id, 'Unit iPhone', { min: 1 })
-  if (!['standard', 'hourly'].includes(rental.rental_type)) throw new Error('Pilih jenis durasi sewa yang valid.')
-  const rentalType = rental.rental_type
-  const billingIntervalMinutes = integer(rental.billing_interval_minutes ?? 0, 'Paket tarif', { max: 360 })
-  if (![0, 360].includes(billingIntervalMinutes) || (rentalType !== 'hourly' && billingIntervalMinutes !== 0)) {
-    throw new Error('Paket durasi sewa tidak valid.')
-  }
-  const scheduleMode = rentalType === 'hourly' ? 'time' : 'all_day'
-  let start
-  let due
-  let startAt
-  let dueAt
-  let durationMinutes = 0
-  let days
-  let ratePeriod = rental.rate_period
-  if (rentalType === 'hourly') {
-    startAt = validDateTime(rental.start_at, 'Waktu mulai')
-    dueAt = validDateTime(rental.due_at, 'Waktu jatuh tempo')
-    start = validDate(startAt.slice(0, 10), 'Tanggal mulai')
-    due = validDate(dueAt.slice(0, 10), 'Tanggal jatuh tempo')
-    durationMinutes = rentalDomain.calculateRentalMinutes(startAt, dueAt)
-    days = Math.max(1, Math.ceil(durationMinutes / 1440))
-    ratePeriod = 'day'
-  } else {
-    start = validDate(rental.start_date, 'Tanggal mulai')
-    due = validDate(rental.due_date, 'Tanggal jatuh tempo')
-    if (due < start) throw new Error('Tanggal jatuh tempo harus setelah tanggal mulai.')
-    if (!['day', 'week', 'month'].includes(ratePeriod)) throw new Error('Pilih periode harga yang valid.')
-    startAt = `${start}T00:00`
-    dueAt = `${due}T23:59`
-    days = rentalDomain.calculateRentalDays(start, due)
-  }
+  const packageKey = text(rental.rental_package, 'Paket sewa', { required: true, max: 32 })
+  const rentalPackage = rentalDomain.rentalPackages[packageKey]
+  if (!rentalPackage) throw new Error('Pilih paket sewa 1, 6, 12, atau 24 jam.')
+  const rentalType = rentalPackage.rentalType
+  const scheduleMode = 'time'
+  const startAt = validDateTime(rental.start_at, 'Waktu mulai')
+  const dueAt = validDateTime(rental.due_at, 'Waktu jatuh tempo')
+  const start = validDate(startAt.slice(0, 10), 'Tanggal mulai')
+  const due = validDate(dueAt.slice(0, 10), 'Tanggal jatuh tempo')
+  const durationMinutes = rentalDomain.calculateRentalMinutes(startAt, dueAt)
+  const days = Math.max(1, Math.ceil(durationMinutes / 1440))
+  const ratePeriod = 'day'
+  const billingIntervalMinutes = packageKey === 'six_hour' ? 360 : 0
   const method = validateMethod(rental.payment_method)
   const downPayment = integer(rental.down_payment, 'Uang muka')
   const depositPaid = integer(rental.deposit_paid, 'Deposit dibayar')
@@ -684,43 +694,34 @@ async function createRental(event, { token, rental }) {
   if (!device) throw new Error('Unit iPhone tidak ditemukan.')
   const reservation = reservationId ? one("SELECT * FROM reservations WHERE id = ? AND status = 'confirmed'", [reservationId]) : null
   const fitsReservation = reservation
-    && (reservation.schedule_mode !== 'time' || rentalType === 'hourly')
     && rentalDomain.scheduleContains(
       reservation.start_at, reservation.end_at, reservation.schedule_mode,
-      scheduleMode === 'time' ? startAt : start, scheduleMode === 'time' ? dueAt : due, scheduleMode,
+      startAt, dueAt, scheduleMode,
     )
   if (reservationId && (!reservation || reservation.customer_id !== customerId || reservation.device_id !== deviceId || !fitsReservation)) {
     throw new Error('Reservasi tidak aktif atau tidak sesuai dengan pelanggan, unit, dan tanggal sewa.')
   }
-  const rate = rentalType === 'hourly'
-    ? billingIntervalMinutes === 360 ? device.rate_six_hour : device.rate_hour
-    : ratePeriod === 'day' ? device.rate_day : ratePeriod === 'week' ? device.rate_week : device.rate_month
-  if (rentalType === 'hourly' && rate <= 0) {
-    throw new Error(billingIntervalMinutes === 360
-      ? 'Atur tarif per 6 jam unit terlebih dahulu sebelum membuat sewa.'
-      : 'Atur tarif per jam unit terlebih dahulu sebelum membuat sewa per jam.')
-  }
-  const total = rentalType === 'hourly'
-    ? billingIntervalMinutes === 360
-      ? rentalDomain.calculateSixHourRentalPrice(durationMinutes, rate)
-      : rentalDomain.calculateHourlyRentalPrice(durationMinutes, rate)
-    : rentalDomain.calculateRentalPrice(days, ratePeriod, rate)
-  if (downPayment > total) throw new Error('Uang muka tidak boleh melebihi total biaya sewa.')
+  const rate = device[rentalPackage.rateField]
+  if (rate <= 0) throw new Error(`Atur tarif paket ${rentalPackage.label} unit terlebih dahulu sebelum membuat sewa.`)
+  const subtotal = rentalDomain.calculateFixedPackagePrice(durationMinutes, rentalPackage.durationMinutes, rate)
+  const discountAmount = integer(rental.discount_amount ?? 0, 'Potongan harga', { max: subtotal })
+  const total = rentalDomain.calculateDiscountedRentalPrice(subtotal, discountAmount)
+  if (downPayment > total) throw new Error('Uang muka tidak boleh melebihi total setelah potongan harga.')
   if (depositPaid > device.deposit_amount) throw new Error('Deposit dibayar tidak boleh melebihi nilai deposit unit.')
   const code = `SWA-${new Date().toISOString().replace(/\D/g, '').slice(0, 12)}-${crypto.randomBytes(4).toString('hex').toUpperCase()}`
   await transaction(() => {
-    if (!availableForPeriod(deviceId, scheduleMode === 'time' ? startAt : start, scheduleMode === 'time' ? dueAt : due, scheduleMode, reservationId)) {
+    if (!availableForPeriod(deviceId, startAt, dueAt, scheduleMode, reservationId)) {
       throw new Error('Unit sudah disewa/dipesan pada rentang tanggal tersebut atau sedang tidak tersedia.')
     }
     run(
-      `INSERT INTO rentals (code,customer_id,reservation_id,start_date,due_date,start_at,due_at,rental_type,schedule_mode,duration_days,duration_minutes,billing_interval_minutes,rate_period,rate_amount,rent_total,deposit_amount,deposit_paid,down_payment,balance,payment_method,agreement_notes,status,created_by,created_at)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'active',?,?)`,
-      [code, customerId, reservationId, start, due, startAt, dueAt, rentalType, scheduleMode, days, durationMinutes, billingIntervalMinutes, ratePeriod, rate, total, device.deposit_amount, depositPaid, downPayment, total - downPayment, method, notes, session.userId, new Date().toISOString()],
+      `INSERT INTO rentals (code,customer_id,reservation_id,start_date,due_date,start_at,due_at,rental_type,schedule_mode,duration_days,duration_minutes,billing_interval_minutes,rental_package,rate_period,rate_amount,subtotal,discount_amount,rent_total,deposit_amount,deposit_paid,down_payment,balance,payment_method,agreement_notes,status,created_by,created_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'active',?,?)`,
+      [code, customerId, reservationId, start, due, startAt, dueAt, rentalType, scheduleMode, days, durationMinutes, billingIntervalMinutes, packageKey, ratePeriod, rate, subtotal, discountAmount, total, device.deposit_amount, depositPaid, downPayment, total - downPayment, method, notes, session.userId, new Date().toISOString()],
     )
     const rentalId = insertId()
     run(
-      'INSERT INTO rental_items (rental_id,device_id,model_snapshot,imei_snapshot,capacity_snapshot,color_snapshot,daily_rate_snapshot,hourly_rate_snapshot,six_hour_rate_snapshot,accessories_snapshot) VALUES (?,?,?,?,?,?,?,?,?,?)',
-      [rentalId, deviceId, device.model, device.imei, device.capacity_gb, device.color, device.rate_day, device.rate_hour, device.rate_six_hour, device.accessories],
+      'INSERT INTO rental_items (rental_id,device_id,model_snapshot,imei_snapshot,capacity_snapshot,color_snapshot,daily_rate_snapshot,hourly_rate_snapshot,six_hour_rate_snapshot,twelve_hour_rate_snapshot,accessories_snapshot) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+      [rentalId, deviceId, device.model, device.imei, device.capacity_gb, device.color, device.rate_day, device.rate_hour, device.rate_six_hour, device.rate_twelve_hour, device.accessories],
     )
     if (downPayment > 0) run('INSERT INTO payments (rental_id,amount,kind,method,paid_at,created_by) VALUES (?,?,?,?,?,?)', [rentalId, downPayment, 'rent', method, new Date().toISOString(), session.userId])
     if (depositPaid > 0) run('INSERT INTO payments (rental_id,amount,kind,method,paid_at,created_by) VALUES (?,?,?,?,?,?)', [rentalId, depositPaid, 'deposit', method, new Date().toISOString(), session.userId])
@@ -780,12 +781,12 @@ async function processReturn(event, { token, rental_id, returned_at, condition, 
   await transaction(() => {
     const rental = one('SELECT * FROM rentals WHERE id = ? AND status = ?', [rentalId, 'active'])
     if (!rental) throw new Error('Sewa ini sudah dikembalikan atau tidak ditemukan.')
-    const returnedAt = rental.rental_type === 'hourly'
+    const returnedAt = rental.schedule_mode === 'time'
       ? validDateTime(returned_at, 'Waktu pengembalian')
       : `${validDate(returned_at, 'Tanggal pengembalian')}T23:59`
     if (returnedAt < rental.start_at) throw new Error('Tanggal pengembalian tidak boleh sebelum tanggal mulai sewa.')
     const item = one('SELECT * FROM rental_items WHERE rental_id = ?', [rentalId])
-    const lateFee = rental.rental_type === 'hourly'
+    const lateFee = rental.schedule_mode === 'time'
       ? rentalDomain.calculateProratedLateFee(rentalDomain.minutesLate(rental.due_at, returnedAt), item?.daily_rate_snapshot || 0)
       : rentalDomain.calculateLateFee(rentalDomain.daysLate(rental.due_date, returnedAt.slice(0, 10)), item?.daily_rate_snapshot || 0)
     const depositPaid = rental.deposit_paid
@@ -823,28 +824,16 @@ async function createReservation(event, { token, reservation }) {
   const session = requireSession(event, token)
   const customerId = integer(reservation.customer_id, 'Pelanggan', { min: 1 })
   const deviceId = integer(reservation.device_id, 'Unit iPhone', { min: 1 })
-  const scheduleMode = reservation.schedule_mode || 'all_day'
-  if (!['all_day', 'time'].includes(scheduleMode)) throw new Error('Pilih jenis jadwal reservasi yang valid.')
-  let start
-  let end
-  let startAt
-  let endAt
-  if (scheduleMode === 'time') {
-    startAt = validDateTime(reservation.start_at, 'Waktu mulai reservasi')
-    endAt = validDateTime(reservation.end_at, 'Waktu selesai reservasi')
-    start = validDate(startAt.slice(0, 10), 'Tanggal mulai reservasi')
-    end = validDate(endAt.slice(0, 10), 'Tanggal akhir reservasi')
-    if (endAt <= startAt) throw new Error('Waktu selesai reservasi harus setelah waktu mulai.')
-    rentalDomain.calculateRentalMinutes(startAt, endAt)
-    if (startAt < currentDateTimeKey()) throw new Error('Waktu mulai reservasi tidak boleh di masa lalu.')
-  } else {
-    start = validDate(reservation.start_date, 'Tanggal mulai reservasi')
-    end = validDate(reservation.end_date, 'Tanggal akhir reservasi')
-    if (end < start) throw new Error('Tanggal akhir reservasi harus setelah tanggal mulai.')
-    startAt = `${start}T00:00`
-    endAt = `${end}T23:59`
-    if (start < todayKey()) throw new Error('Tanggal mulai reservasi tidak boleh di masa lalu.')
+  const scheduleMode = 'time'
+  const startAt = validDateTime(reservation.start_at, 'Waktu mulai reservasi')
+  const endAt = validDateTime(reservation.end_at, 'Waktu selesai reservasi')
+  const start = validDate(startAt.slice(0, 10), 'Tanggal mulai reservasi')
+  const end = validDate(endAt.slice(0, 10), 'Tanggal akhir reservasi')
+  const durationMinutes = rentalDomain.calculateRentalMinutes(startAt, endAt)
+  if (!Object.values(rentalDomain.rentalPackages).some((item) => item.durationMinutes === durationMinutes)) {
+    throw new Error('Reservasi harus menggunakan paket tetap 1, 6, 12, atau 24 jam.')
   }
+  if (startAt < currentDateTimeKey()) throw new Error('Waktu mulai reservasi tidak boleh di masa lalu.')
   if (!one("SELECT id FROM customers WHERE id = ? AND status = 'active'", [customerId])) throw new Error('Pelanggan tidak ditemukan atau berstatus diblokir.')
   const notes = text(reservation.notes || '', 'Catatan', { max: 500 })
   const code = `RSV-${new Date().toISOString().replace(/\D/g, '').slice(0, 12)}-${crypto.randomBytes(4).toString('hex').toUpperCase()}`
@@ -1011,11 +1000,11 @@ async function exportReportPdf(event, { token, filename }) {
 async function backupDatabase(event, { token }) {
   requireSession(event, token, ['admin'])
   const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
-    title: 'Pilih folder tujuan backup SewaPhone',
+    title: 'Pilih folder tujuan backup Aumi Sewa iPhone',
     properties: ['openDirectory'],
   })
   if (canceled || !filePaths[0]) return false
-  const backupDirectory = path.join(filePaths[0], `SewaPhone-Backup-${todayKey()}-${crypto.randomBytes(2).toString('hex')}`)
+  const backupDirectory = path.join(filePaths[0], `Aumi-Sewa-iPhone-Backup-${todayKey()}-${crypto.randomBytes(2).toString('hex')}`)
   await fs.mkdir(backupDirectory, { recursive: false })
   await fs.writeFile(path.join(backupDirectory, 'iphone-rental.sqlite'), Buffer.from(database.export()))
   try {
@@ -1023,6 +1012,65 @@ async function backupDatabase(event, { token }) {
   } catch (error) {
     if (error.code !== 'ENOENT') throw error
   }
+  return true
+}
+
+async function getPrinterConfiguration(event, { token }) {
+  requireSession(event, token)
+  const printers = await event.sender.getPrintersAsync()
+  return {
+    printers: printers.map((printer) => ({
+      name: printer.name,
+      displayName: printer.displayName || printer.name,
+      isDefault: Boolean(printer.isDefault),
+    })),
+    printerName: one("SELECT setting_value FROM app_settings WHERE setting_key = 'thermal_printer_name'")?.setting_value || '',
+    paperWidth: one("SELECT setting_value FROM app_settings WHERE setting_key = 'thermal_paper_width'")?.setting_value || '58',
+  }
+}
+
+async function savePrinterConfiguration(event, { token, printer_name, paper_width }) {
+  const session = requireSession(event, token, ['admin'])
+  const printerName = text(printer_name, 'Nama printer', { required: true, max: 256 })
+  const paperWidth = integer(Number(paper_width), 'Lebar kertas')
+  if (![58, 80].includes(paperWidth)) throw new Error('Pilih lebar kertas thermal 58 atau 80 mm.')
+  const printers = await event.sender.getPrintersAsync()
+  if (!printers.some((printer) => printer.name === printerName)) {
+    throw new Error('Printer tidak ditemukan oleh Windows. Hubungkan/pasangkan printer melalui pengaturan Windows, lalu muat ulang daftar.')
+  }
+  await transaction(() => {
+    run('INSERT OR REPLACE INTO app_settings (setting_key,setting_value) VALUES (?,?)', ['thermal_printer_name', printerName])
+    run('INSERT OR REPLACE INTO app_settings (setting_key,setting_value) VALUES (?,?)', ['thermal_paper_width', String(paperWidth)])
+    logActivity(session, 'Mengatur printer thermal', 'settings', null, `${printerName} (${paperWidth} mm)`)
+  })
+  return true
+}
+
+async function printThermalReceipt(event, { token, rental_id }) {
+  const session = requireSession(event, token)
+  if (!mainWindow || mainWindow.isDestroyed() || event.sender.id !== mainWindow.webContents.id) {
+    throw new Error('Jendela nota tidak tersedia untuk dicetak.')
+  }
+  const rentalId = integer(rental_id, 'ID transaksi', { min: 1 })
+  if (!one('SELECT id FROM rentals WHERE id = ?', [rentalId])) throw new Error('Transaksi sewa tidak ditemukan.')
+  const printerName = one("SELECT setting_value FROM app_settings WHERE setting_key = 'thermal_printer_name'")?.setting_value
+  if (!printerName) throw new Error('Pilih printer thermal terlebih dahulu di menu Printer.')
+  const printers = await event.sender.getPrintersAsync()
+  if (!printers.some((printer) => printer.name === printerName)) {
+    throw new Error('Printer yang dipilih tidak terhubung. Periksa koneksi Bluetooth/USB dan daftar printer Windows.')
+  }
+  await new Promise((resolve, reject) => {
+    event.sender.print({
+      silent: true,
+      deviceName: printerName,
+      printBackground: true,
+      margins: { marginType: 'none' },
+    }, (success, failureReason) => {
+      if (success) resolve()
+      else reject(new Error(`Nota gagal dicetak oleh Windows: ${failureReason || 'alasan tidak diketahui'}`))
+    })
+  })
+  await transaction(() => logActivity(session, 'Mencetak nota thermal', 'rental', rentalId))
   return true
 }
 
@@ -1063,6 +1111,9 @@ function registerIpc() {
   ipcMain.handle('file:export-excel', exportExcel)
   ipcMain.handle('file:export-report-pdf', exportReportPdf)
   ipcMain.handle('file:backup-database', backupDatabase)
+  ipcMain.handle('printer:configuration', getPrinterConfiguration)
+  ipcMain.handle('printer:save-configuration', savePrinterConfiguration)
+  ipcMain.handle('printer:print-receipt', printThermalReceipt)
   ipcMain.handle('updates:status', () => updateStatus)
   ipcMain.handle('updates:check', async () => {
     if (!app.isPackaged) return updateStatus
@@ -1099,7 +1150,7 @@ function configureAutoUpdater() {
   }))
   autoUpdater.on('update-downloaded', (info) => publishUpdateStatus({ state: 'downloaded', version: info.version }))
   autoUpdater.on('error', (error) => {
-    console.error('Pembaruan SewaPhone gagal:', error)
+    console.error('Pembaruan Aumi Sewa iPhone gagal:', error)
     publishUpdateStatus({ state: 'error', message: 'Tidak dapat memeriksa atau mengunduh pembaruan.' })
   })
 }
@@ -1116,7 +1167,7 @@ function createWindow() {
     center: true,
     autoHideMenuBar: true,
     icon: path.join(__dirname, '../resources/app-icon.ico'),
-    title: 'SewaPhone — Manajemen Penyewaan iPhone',
+    title: 'Aumi Sewa iPhone — Manajemen Penyewaan iPhone',
     backgroundColor: '#0b1020',
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -1162,7 +1213,7 @@ app.whenReady().then(async () => {
   if (app.isPackaged) {
     setTimeout(() => {
       autoUpdater.checkForUpdates().catch((error) => {
-        console.error('Pemeriksaan pembaruan SewaPhone gagal:', error)
+        console.error('Pemeriksaan pembaruan Aumi Sewa iPhone gagal:', error)
       })
     }, 5000).unref()
   } else {
@@ -1172,8 +1223,8 @@ app.whenReady().then(async () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
   })
 }).catch((error) => {
-  console.error('Gagal menyiapkan database SewaPhone:', error)
-  dialog.showErrorBox('SewaPhone tidak dapat dimulai', error.message)
+  console.error('Gagal menyiapkan database Aumi Sewa iPhone:', error)
+  dialog.showErrorBox('Aumi Sewa iPhone tidak dapat dimulai', error.message)
   app.quit()
 })
 

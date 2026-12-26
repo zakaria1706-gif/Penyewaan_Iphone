@@ -27,12 +27,15 @@ test('SQLite schema creates all rental tables and enforces unique device IMEIs',
     const reservationColumns = database.exec('PRAGMA table_info(reservations)')[0].values.map((column) => column[1])
     assert.ok(deviceColumns.includes('rate_hour'))
     assert.ok(deviceColumns.includes('rate_six_hour'))
+    assert.ok(deviceColumns.includes('rate_twelve_hour'))
     assert.ok(rentalColumns.includes('duration_minutes'))
     assert.ok(rentalColumns.includes('billing_interval_minutes'))
+    assert.ok(rentalColumns.includes('discount_amount'))
+    assert.ok(rentalColumns.includes('rental_package'))
     assert.ok(rentalColumns.includes('start_at'))
     assert.ok(reservationColumns.includes('schedule_mode'))
     const tables = database.exec("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")[0].values.flat()
-    assert.deepEqual(tables, ['activity_logs', 'customers', 'devices', 'maintenance', 'payments', 'rental_items', 'rentals', 'reservations', 'returns', 'users'])
+    assert.deepEqual(tables, ['activity_logs', 'app_settings', 'customers', 'devices', 'maintenance', 'payments', 'rental_items', 'rentals', 'reservations', 'returns', 'users'])
     database.run(
       `INSERT INTO devices (model,capacity_gb,color,imei,condition,battery_health,rate_day,rate_week,rate_month,deposit_amount,created_at)
        VALUES ('iPhone 13',128,'Midnight','123456789012345','good',95,100000,500000,1500000,500000,'2026-01-01T00:00:00.000Z')`,

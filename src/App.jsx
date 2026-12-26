@@ -6,9 +6,9 @@ import {
   Download, RefreshCw, ScanLine, Search, ShieldCheck, Smartphone, Trash2, Users, Wallet, Wrench, X,
 } from 'lucide-react'
 import {
-  calculateDepositSettlement, calculateHourlyRentalPrice, calculateLateFee,
-  calculateProratedLateFee, calculateRentalDays, calculateRentalMinutes,
-  calculateRentalPrice, calculateSixHourRentalPrice, daysLate, minutesLate, schedulesOverlap,
+  calculateDepositSettlement, calculateDiscountedRentalPrice, calculateLateFee, calculateFixedPackagePrice,
+  calculateProratedLateFee, daysLate, minutesLate, rentalPackages,
+  calculateRentalMinutes, scheduleContains, schedulesOverlap,
 } from '../shared/rental-domain.js'
 import { extractImeiFromBarcode } from '../shared/imei-scan.js'
 
@@ -31,22 +31,33 @@ const dateTimeLabel = (value) => value
   ? new Intl.DateTimeFormat('id-ID', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value))
   : '—'
 const localDateTime = (date = new Date()) => `${localDate(date)}T${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
+const addLocalMinutes = (value, minutes) => {
+  const date = new Date(`${value}:00.000Z`)
+  if (!Number.isFinite(date.getTime())) return ''
+  date.setUTCMinutes(date.getUTCMinutes() + minutes)
+  return `${date.toISOString().slice(0, 10)}T${date.toISOString().slice(11, 16)}`
+}
 const paymentLabels = { cash: 'Tunai', transfer: 'Transfer', qris: 'QRIS', card: 'Kartu' }
-const periodLabels = { hour: 'Jam', six_hour: '6 Jam', day: 'Hari', week: 'Minggu', month: 'Bulan' }
+const periodLabels = Object.fromEntries(Object.entries(rentalPackages).map(([key, value]) => [key, value.label]))
+const legacyPeriodLabels = { day: 'Hari', week: 'Minggu', month: 'Bulan' }
 const deviceLabels = { available: 'Tersedia', reserved: 'Dipesan', rented: 'Disewa', overdue: 'Terlambat', damaged: 'Rusak', lost: 'Hilang', maintenance: 'Maintenance' }
 const conditionLabels = { good: 'Baik', minor_damage: 'Lecet ringan', damaged: 'Rusak', lost: 'Hilang' }
 const rentalLabels = { active: 'Berjalan', returned: 'Dikembalikan', cancelled: 'Dibatalkan' }
 const returnDeviceLabels = { available: 'Tersedia', maintenance: 'Maintenance', damaged: 'Rusak', lost: 'Hilang' }
 const paymentKindLabels = { rent: 'Sewa', deposit: 'Deposit', late_fee: 'Denda', damage_fee: 'Kerusakan', deposit_refund: 'Pengembalian deposit' }
-const rentalScheduleLabel = (rental) => rental.rental_type === 'hourly'
+const rentalScheduleLabel = (rental) => rental.schedule_mode === 'time'
   ? `${dateTimeLabel(rental.start_at)} – ${dateTimeLabel(rental.due_at)}`
   : `${dateLabel(rental.start_date)} – ${dateLabel(rental.due_date)}`
-const rentalDurationLabel = (rental) => rental.rental_type === 'hourly'
+const rentalDurationLabel = (rental) => rental.rental_package
+  ? periodLabels[rental.rental_package]
+  : rental.schedule_mode === 'time'
   ? `${Math.floor(rental.duration_minutes / 60)} jam${rental.duration_minutes % 60 ? ` ${rental.duration_minutes % 60} menit` : ''}`
   : `${rental.duration_days} hari`
-const rentalPeriodLabel = (rental) => rental.billing_interval_minutes === 360
+const rentalPeriodLabel = (rental) => rental.rental_package
+  ? periodLabels[rental.rental_package]
+  : rental.billing_interval_minutes === 360
   ? '6 Jam'
-  : rental.rental_type === 'hourly' ? 'Jam' : periodLabels[rental.rate_period]
+  : rental.rental_type === 'hourly' ? 'Jam' : legacyPeriodLabels[rental.rate_period]
 const rentalStatus = (rental) => rental.overdue
   ? 'overdue'
   : rental.status === 'active' && (rental.start_at ? rental.start_at > localDateTime() : rental.start_date > localDate())
@@ -104,7 +115,7 @@ function BarcodeScanner({ onScan, onClose }) {
     }).catch((reason) => {
       if (!active) return
       setError(reason.name === 'NotAllowedError'
-        ? 'Izin kamera ditolak. Izinkan akses kamera untuk SewaPhone, lalu coba lagi.'
+        ? 'Izin kamera ditolak. Izinkan akses kamera untuk Aumi Sewa iPhone, lalu coba lagi.'
         : reason.name === 'NotFoundError'
           ? 'Kamera tidak ditemukan. Sambungkan webcam atau masukkan IMEI secara manual.'
           : reason.message || 'Kamera tidak dapat dibuka.')
@@ -165,16 +176,16 @@ function LoginPanel({ setupRequired, recoveryMode, onAuthenticated }) {
 
   return <main className="auth-page">
     <section className="auth-visual">
-      <div className="brand-lockup"><span className="brand-icon"><Smartphone size={22} /></span><span><b>SewaPhone</b><small>IPHONE RENTAL MANAGER</small></span></div>
+      <div className="brand-lockup"><span className="brand-icon"><Smartphone size={22} /></span><span><b>Aumi Sewa iPhone</b><small>IPHONE RENTAL MANAGER</small></span></div>
       <div className="auth-copy"><span className="eyebrow">MANAJEMEN PENYEWAAN</span><h1>Kelola unit,<br />pelanggan, dan sewa<br />dengan lebih rapi.</h1><p>Data pelanggan, serah terima, deposit, dan jadwal kembali tersimpan dalam satu aplikasi lokal.</p></div>
       <div className="auth-foot">Database SQLite lokal <span>•</span> Akses berbasis peran</div>
     </section>
     <section className="auth-panel"><form className="auth-form" onSubmit={submit}>
       <span className="brand-icon"><ShieldCheck size={21} /></span><div className="eyebrow">{recoveryMode ? 'PEMULIHAN LOKAL' : setupRequired ? 'PENYIAPAN PERTAMA' : 'SELAMAT DATANG KEMBALI'}</div>
-      <h2>{recoveryMode ? recoveryComplete ? 'Pemulihan selesai' : 'Atur ulang akun admin' : setupRequired ? 'Buat akun admin' : 'Masuk ke SewaPhone'}</h2>
+      <h2>{recoveryMode ? recoveryComplete ? 'Pemulihan selesai' : 'Atur ulang akun admin' : setupRequired ? 'Buat akun admin' : 'Masuk ke Aumi Sewa iPhone'}</h2>
       <p className="muted">{recoveryMode
         ? recoveryComplete
-          ? 'Tutup aplikasi, lalu buka SewaPhone secara normal dan masuk dengan username serta password baru.'
+          ? 'Tutup aplikasi, lalu buka Aumi Sewa iPhone secara normal dan masuk dengan username serta password baru.'
           : 'Mode pemulihan hanya mengubah akun admin pertama. Data penyewaan dan lampiran tidak dihapus.'
         : setupRequired ? 'Akun ini menjadi administrator pertama. Simpan password dengan aman.' : 'Gunakan akun admin atau kasir yang telah dibuat.'}</p>
       {!recoveryComplete && <>
@@ -219,7 +230,7 @@ function Dashboard({ data, onPage, onSelectRental }) {
     </section>
     <section className="dashboard-columns">
       <div className="panel"><div className="panel-heading"><div><h2>Jadwal perlu perhatian</h2><p>Jatuh tempo hari ini dan penyewaan terlambat</p></div><button className="text-button" onClick={() => onPage('Pengembalian')}>Proses pengembalian <ArrowRight size={15} /></button></div>
-        {overdue.length + dueToday.length ? <div className="table-scroll"><table><thead><tr><th>TRANSAKSI</th><th>PELANGGAN</th><th>UNIT</th><th>JATUH TEMPO</th><th>STATUS</th></tr></thead><tbody>{[...overdue, ...dueToday].map((rental) => <tr key={rental.id} className="clickable-row" onClick={() => onSelectRental(rental)}><td className="strong">{rental.code}</td><td>{rental.customer?.full_name}</td><td>{rental.items[0]?.model} · {rental.items[0]?.imei}</td><td>{rental.rental_type === 'hourly' ? dateTimeLabel(rental.due_at) : dateLabel(rental.due_date)}</td><td><StatusBadge value={rental.overdue ? 'overdue' : 'rented'} label={rental.overdue ? 'Terlambat' : 'Hari ini'} /></td></tr>)}</tbody></table></div> : <EmptyState title="Tidak ada pengembalian mendesak" subtitle="Jadwal aktif akan muncul di sini." />}
+        {overdue.length + dueToday.length ? <div className="table-scroll"><table><thead><tr><th>TRANSAKSI</th><th>PELANGGAN</th><th>UNIT</th><th>JATUH TEMPO</th><th>STATUS</th></tr></thead><tbody>{[...overdue, ...dueToday].map((rental) => <tr key={rental.id} className="clickable-row" onClick={() => onSelectRental(rental)}><td className="strong">{rental.code}</td><td>{rental.customer?.full_name}</td><td>{rental.items[0]?.model} · {rental.items[0]?.imei}</td><td>{rental.schedule_mode === 'time' ? dateTimeLabel(rental.due_at) : dateLabel(rental.due_date)}</td><td><StatusBadge value={rental.overdue ? 'overdue' : 'rented'} label={rental.overdue ? 'Terlambat' : 'Hari ini'} /></td></tr>)}</tbody></table></div> : <EmptyState title="Tidak ada pengembalian mendesak" subtitle="Jadwal aktif akan muncul di sini." />}
       </div>
       <div className="panel dashboard-shortcuts"><div className="panel-heading"><div><h2>Akses cepat</h2><p>Mulai pekerjaan</p></div></div>
         <button className="shortcut" onClick={() => onPage('Sewa Baru')}><span className="shortcut-icon blue"><Plus size={18} /></span><span><b>Buat transaksi sewa</b><small>Pilih pelanggan, unit, dan tanggal</small></span><ArrowRight size={15} /></button>
@@ -234,7 +245,7 @@ function Dashboard({ data, onPage, onSelectRental }) {
 }
 
 function Devices({ data, execute, token, busy }) {
-  const blank = { model: '', capacity_gb: '128', color: '', imei: '', serial_number: '', condition: 'good', battery_health: '100', rate_day: '', rate_hour: '', rate_six_hour: '', rate_week: '', rate_month: '', deposit_amount: '', accessories: '', base_status: 'available', notes: '' }
+  const blank = { model: '', capacity_gb: '128', color: '', imei: '', serial_number: '', condition: 'good', battery_health: '100', rate_day: '', rate_hour: '', rate_six_hour: '', rate_twelve_hour: '', rate_week: '0', rate_month: '0', deposit_amount: '', accessories: '', base_status: 'available', notes: '' }
   const [form, setForm] = useState(blank)
   const [selectedId, setSelectedId] = useState(null)
   const [query, setQuery] = useState('')
@@ -258,13 +269,13 @@ function Devices({ data, execute, token, busy }) {
   const closeScanner = useCallback(() => setScannerOpen(false), [])
   const select = (device) => {
     setSelectedId(device.id)
-    setForm({ ...device, capacity_gb: String(device.capacity_gb), battery_health: String(device.battery_health), rate_day: String(device.rate_day), rate_hour: String(device.rate_hour), rate_six_hour: String(device.rate_six_hour), rate_week: String(device.rate_week), rate_month: String(device.rate_month), deposit_amount: String(device.deposit_amount) })
+    setForm({ ...device, capacity_gb: String(device.capacity_gb), battery_health: String(device.battery_health), rate_day: String(device.rate_day), rate_hour: String(device.rate_hour), rate_six_hour: String(device.rate_six_hour), rate_twelve_hour: String(device.rate_twelve_hour), rate_week: String(device.rate_week), rate_month: String(device.rate_month), deposit_amount: String(device.deposit_amount) })
     setScanError('')
   }
   const reset = () => { setSelectedId(null); setForm(blank); setScanError('') }
   const submit = async (event) => {
     event.preventDefault()
-    const saved = await execute(() => window.rentalApi.saveDevice({ token, device: { ...form, id: selectedId, capacity_gb: Number(form.capacity_gb), battery_health: Number(form.battery_health), rate_day: Number(form.rate_day), rate_hour: Number(form.rate_hour), rate_six_hour: Number(form.rate_six_hour), rate_week: Number(form.rate_week), rate_month: Number(form.rate_month), deposit_amount: Number(form.deposit_amount) } }), 'Data unit berhasil disimpan.')
+    const saved = await execute(() => window.rentalApi.saveDevice({ token, device: { ...form, id: selectedId, capacity_gb: Number(form.capacity_gb), battery_health: Number(form.battery_health), rate_day: Number(form.rate_day), rate_hour: Number(form.rate_hour), rate_six_hour: Number(form.rate_six_hour), rate_twelve_hour: Number(form.rate_twelve_hour), rate_week: Number(form.rate_week), rate_month: Number(form.rate_month), deposit_amount: Number(form.deposit_amount) } }), 'Data unit berhasil disimpan.')
     if (saved !== null) reset()
   }
   const archive = async () => {
@@ -276,7 +287,7 @@ function Devices({ data, execute, token, busy }) {
     <PageHeading eyebrow="INVENTARIS" title="Unit iPhone" subtitle="Lacak setiap perangkat berdasarkan IMEI, kondisi, tarif, dan aksesori." />
     <div className="management-grid">
       <section className="panel table-panel"><div className="panel-heading"><div><h2>Daftar unit <span className="count-pill">{filtered.length}</span></h2><p>Pilih unit untuk melihat atau mengubah datanya.</p></div><div className="search-box"><Search size={16} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Cari model, warna, IMEI…" /></div></div>
-        <div className="table-scroll"><table><thead><tr><th>MODEL / IMEI</th><th>KAPASITAS & WARNA</th><th>BATERAI</th><th>TARIF HARI / JAM / 6 JAM</th><th>STATUS</th></tr></thead><tbody>{filtered.map((device) => <tr key={device.id} className={`clickable-row ${selectedId === device.id ? 'selected-row' : ''}`} onClick={() => select(device)}><td><b>{device.model}</b><small>{device.imei}</small></td><td>{device.capacity_gb} GB · {device.color}</td><td>{device.battery_health}%</td><td>{money(device.rate_day)}<small>{money(device.rate_hour)} / jam · {money(device.rate_six_hour)} / 6 jam</small></td><td><StatusBadge value={device.status} /></td></tr>)}</tbody></table></div>
+        <div className="table-scroll"><table><thead><tr><th>MODEL / IMEI</th><th>KAPASITAS & WARNA</th><th>BATERAI</th><th>TARIF PAKET</th><th>STATUS</th></tr></thead><tbody>{filtered.map((device) => <tr key={device.id} className={`clickable-row ${selectedId === device.id ? 'selected-row' : ''}`} onClick={() => select(device)}><td><b>{device.model}</b><small>{device.imei}</small></td><td>{device.capacity_gb} GB · {device.color}</td><td>{device.battery_health}%</td><td>{money(device.rate_hour)} / 1 jam<small>{money(device.rate_six_hour)} / 6 jam · {money(device.rate_twelve_hour)} / 12 jam · {money(device.rate_day)} / 24 jam</small></td><td><StatusBadge value={device.status} /></td></tr>)}</tbody></table></div>
         {!filtered.length && <EmptyState title="Belum ada unit iPhone" subtitle="Tambahkan unit dan IMEI melalui formulir." />}
       </section>
       <form className="panel form-panel" onSubmit={submit}><div className="panel-heading"><div><h2>{selectedId ? 'Ubah unit' : 'Tambah unit iPhone'}</h2><p>IMEI harus unik untuk setiap unit.</p></div><Smartphone size={20} /></div>
@@ -292,11 +303,10 @@ function Devices({ data, execute, token, busy }) {
         </div>
         <div className="form-section-title">Tarif dan deposit (rupiah)</div>
         <div className="form-grid two">
-          <TextField label="Tarif / hari" type="number" min="0" value={form.rate_day} onChange={(event) => update('rate_day', event.target.value)} required />
-          <TextField label="Tarif / jam" type="number" min="0" value={form.rate_hour} onChange={(event) => update('rate_hour', event.target.value)} required />
-          <TextField label="Tarif / 6 jam" type="number" min="0" value={form.rate_six_hour} onChange={(event) => update('rate_six_hour', event.target.value)} required />
-          <TextField label="Tarif / minggu" type="number" min="0" value={form.rate_week} onChange={(event) => update('rate_week', event.target.value)} required />
-          <TextField label="Tarif / bulan (30 hari)" type="number" min="0" value={form.rate_month} onChange={(event) => update('rate_month', event.target.value)} required />
+          <TextField label="Tarif paket 1 jam" type="number" min="0" value={form.rate_hour} onChange={(event) => update('rate_hour', event.target.value)} required />
+          <TextField label="Tarif paket 6 jam" type="number" min="0" value={form.rate_six_hour} onChange={(event) => update('rate_six_hour', event.target.value)} required />
+          <TextField label="Tarif paket 12 jam" type="number" min="0" value={form.rate_twelve_hour} onChange={(event) => update('rate_twelve_hour', event.target.value)} required />
+          <TextField label="Tarif paket 24 jam" type="number" min="0" value={form.rate_day} onChange={(event) => update('rate_day', event.target.value)} required />
           <TextField label="Deposit / jaminan" type="number" min="0" value={form.deposit_amount} onChange={(event) => update('deposit_amount', event.target.value)} required />
         </div>
         <TextField label="Aksesori yang disertakan" value={form.accessories} onChange={(event) => update('accessories', event.target.value)} placeholder="Charger, kabel, case" maxLength={500} />
@@ -384,59 +394,58 @@ function NewRental({ data, execute, token, busy, onSelectRental, notify, prefill
   const [reservationId, setReservationId] = useState(prefill?.id || null)
   const [startAt, setStartAt] = useState(prefill?.schedule_mode === 'time'
     ? prefill.start_at
-    : `${prefill?.start_date || localDate()}T09:00`)
-  const [dueAt, setDueAt] = useState(prefill?.schedule_mode === 'time'
-    ? prefill.end_at
-    : `${prefill?.end_date || plusDays(localDate(), 1)}T10:00`)
-  const [period, setPeriod] = useState(prefill?.schedule_mode === 'time' ? 'hour' : 'day')
+    : prefill ? `${prefill.start_date}T00:00` : localDateTime())
+  const [period, setPeriod] = useState(() => {
+    if (!prefill) return 'one_hour'
+    if (prefill.schedule_mode !== 'time') return 'twenty_four_hour'
+    const minutes = calculateRentalMinutes(prefill.start_at, prefill.end_at)
+    return Object.entries(rentalPackages).find(([, item]) => item.durationMinutes === minutes)?.[0] || 'one_hour'
+  })
   const [downPayment, setDownPayment] = useState('')
+  const [discountAmount, setDiscountAmount] = useState('')
   const [depositPaid, setDepositPaid] = useState('')
   const [method, setMethod] = useState('cash')
   const [notes, setNotes] = useState('')
   const [filterQuery, setFilterQuery] = useState('')
   const selectedDevice = data.devices.find((device) => device.id === Number(deviceId))
-  const scheduleMode = ['hour', 'six_hour'].includes(period) ? 'time' : 'all_day'
+  const scheduleMode = 'time'
+  const dueAt = addLocalMinutes(startAt, rentalPackages[period].durationMinutes)
   const startDate = startAt.slice(0, 10)
   const dueDate = dueAt.slice(0, 10)
-  const scheduleStart = scheduleMode === 'time' ? startAt : startDate
-  const scheduleEnd = scheduleMode === 'time' ? dueAt : dueDate
-  const validRange = Boolean(startAt && dueAt && (scheduleMode === 'time' ? dueAt > startAt : dueDate >= startDate))
+  const validRange = Boolean(startAt && dueAt && dueAt > startAt)
   const available = validRange
-    ? data.devices.filter((device) => isDeviceFree(data, device.id, scheduleStart, scheduleEnd, reservationId, scheduleMode))
+    ? data.devices.filter((device) => isDeviceFree(data, device.id, startAt, dueAt, reservationId, scheduleMode))
     : []
   const selectedAvailable = available.some((device) => device.id === selectedDevice?.id)
   const searchResults = available.filter((device) => `${device.model} ${device.imei} ${device.color}`.toLowerCase().includes(filterQuery.toLowerCase()))
-  const days = validRange && scheduleMode === 'all_day' ? calculateRentalDays(startDate, dueDate) : 0
-  const durationMinutes = validRange && scheduleMode === 'time' ? calculateRentalMinutes(startAt, dueAt) : 0
-  const rate = selectedDevice ? selectedDevice[`rate_${period}`] : 0
-  const validSixHourDuration = period !== 'six_hour' || (durationMinutes >= 360 && durationMinutes % 360 === 0)
-  const total = scheduleMode === 'time'
-    ? durationMinutes && (period !== 'six_hour' || validSixHourDuration)
-      ? period === 'six_hour' ? calculateSixHourRentalPrice(durationMinutes, rate) : calculateHourlyRentalPrice(durationMinutes, rate)
-      : 0
-    : days ? calculateRentalPrice(days, period, rate) : 0
-  const balance = Math.max(0, total - (Number(downPayment) || 0))
-  const hourlyStartMin = prefill?.schedule_mode === 'time' ? prefill.start_at : prefill ? `${prefill.start_date}T00:00` : undefined
-  const hourlyEndMax = prefill?.schedule_mode === 'time' ? prefill.end_at : prefill ? `${prefill.end_date}T23:59` : undefined
-  const changePeriod = (nextPeriod) => {
-    if (['hour', 'six_hour'].includes(nextPeriod) && nextPeriod !== period) {
-      const nextDue = new Date(startAt)
-      nextDue.setHours(nextDue.getHours() + (nextPeriod === 'six_hour' ? 6 : 1))
-      const nextDueAt = localDateTime(nextDue)
-      setDueAt(hourlyEndMax && nextDueAt > hourlyEndMax ? hourlyEndMax : nextDueAt)
-    }
-    setPeriod(nextPeriod)
-  }
+  const durationMinutes = validRange ? rentalPackages[period].durationMinutes : 0
+  const rate = selectedDevice ? selectedDevice[rentalPackages[period].rateField] : 0
+  const subtotal = validRange && rate > 0
+    ? calculateFixedPackagePrice(durationMinutes, rentalPackages[period].durationMinutes, rate)
+    : 0
+  const discount = Number(discountAmount) || 0
+  const discountValid = Number.isSafeInteger(discount) && discount >= 0 && discount <= subtotal
+  const total = discountValid ? calculateDiscountedRentalPrice(subtotal, discount) : 0
+  const downPaymentValue = Number(downPayment) || 0
+  const balance = Math.max(0, total - downPaymentValue)
+  const reservation = reservationId ? data.reservations.find((item) => item.id === reservationId) : null
+  const reservationFits = !reservationId || Boolean(reservation && scheduleContains(
+    reservation.start_at, reservation.end_at, reservation.schedule_mode, startAt, dueAt, scheduleMode,
+  ))
+  const startMin = prefill?.schedule_mode === 'time'
+    ? prefill.start_at
+    : prefill ? `${prefill.start_date}T00:00` : localDateTime()
+  const startMax = prefill?.schedule_mode === 'time'
+    ? prefill.end_at
+    : prefill ? `${prefill.end_date}T23:59` : undefined
   const submit = async (event) => {
     event.preventDefault()
     const code = await execute(() => window.rentalApi.createRental({
       token,
       rental: {
-        customer_id: Number(customerId), device_id: Number(deviceId), rental_type: scheduleMode === 'time' ? 'hourly' : 'standard',
-        billing_interval_minutes: period === 'six_hour' ? 360 : 0,
+        customer_id: Number(customerId), device_id: Number(deviceId), rental_package: period,
         start_date: startDate, due_date: dueDate, start_at: startAt, due_at: dueAt,
-        rate_period: scheduleMode === 'time' ? 'day' : period,
-        down_payment: Number(downPayment) || 0, deposit_paid: Number(depositPaid) || 0,
+        discount_amount: discount, down_payment: downPaymentValue, deposit_paid: Number(depositPaid) || 0,
         payment_method: method, agreement_notes: notes, reservation_id: reservationId,
       },
     }), 'Transaksi sewa berhasil dibuat.')
@@ -451,6 +460,7 @@ function NewRental({ data, execute, token, busy, onSelectRental, notify, prefill
       }
       setDeviceId('')
       setDownPayment('')
+      setDiscountAmount('')
       setDepositPaid('')
       setNotes('')
       setReservationId(null)
@@ -458,7 +468,7 @@ function NewRental({ data, execute, token, busy, onSelectRental, notify, prefill
     }
   }
   return <>
-    <PageHeading eyebrow="TRANSAKSI" title="Sewa baru" subtitle="Pilih durasi per jam, per 6 jam, hari, minggu, atau bulan; tarif, deposit, dan sisa pembayaran dihitung otomatis." />
+    <PageHeading eyebrow="TRANSAKSI" title="Sewa baru" subtitle="Pilih paket tetap 1, 6, 12, atau 24 jam; potongan, deposit, dan sisa pembayaran dihitung otomatis." />
     <div className="rental-layout">
       <form className="panel form-panel rental-form" onSubmit={submit}>
         <div className="panel-heading"><div><h2>Detail penyewaan</h2><p>Satu transaksi mencatat satu unit iPhone secara individual.</p></div><ClipboardCheck size={20} /></div>
@@ -467,34 +477,31 @@ function NewRental({ data, execute, token, busy, onSelectRental, notify, prefill
         <SelectField label={`Unit tersedia pada jadwal (${searchResults.length})`} value={deviceId} onChange={(event) => { setDeviceId(event.target.value); setDepositPaid('') }} required disabled={Boolean(reservationId)} options={[['', 'Pilih unit iPhone'], ...searchResults.map((device) => [String(device.id), `${device.model} ${device.capacity_gb} GB · ${device.color} · IMEI ${device.imei}`])]} />
         {selectedDevice && <div className="device-summary"><Smartphone size={18} /><div><b>{selectedDevice.model} · {selectedDevice.capacity_gb} GB · {selectedDevice.color}</b><span>IMEI {selectedDevice.imei} · Baterai {selectedDevice.battery_health}% · Aksesori: {selectedDevice.accessories || '—'}</span></div></div>}
         <div className="form-grid two">
-          {scheduleMode === 'time'
-            ? <>
-              <TextField label="Mulai sewa (tanggal & jam)" type="datetime-local" min={hourlyStartMin} max={hourlyEndMax} value={startAt} onChange={(event) => setStartAt(event.target.value)} required />
-              <TextField label="Jatuh tempo (tanggal & jam)" type="datetime-local" min={startAt} max={hourlyEndMax} value={dueAt} onChange={(event) => setDueAt(event.target.value)} required />
-            </>
-            : <>
-              <TextField label="Tanggal mulai" type="date" min={prefill?.start_date} max={prefill?.end_date} value={startDate} onChange={(event) => setStartAt(`${event.target.value}T${startAt.slice(11, 16)}`)} required />
-              <TextField label="Jatuh tempo" type="date" min={startDate} max={prefill?.end_date} value={dueDate} onChange={(event) => setDueAt(`${event.target.value}T${dueAt.slice(11, 16)}`)} required />
-            </>}
-          <SelectField label="Paket tarif" value={period} onChange={(event) => changePeriod(event.target.value)} options={Object.entries(periodLabels)} />
+          <TextField label="Mulai sewa (tanggal & jam)" type="datetime-local" min={startMin} max={startMax} value={startAt} onChange={(event) => setStartAt(event.target.value)} required />
+          <TextField label="Jatuh tempo otomatis" type="datetime-local" value={dueAt} readOnly />
+          <SelectField label="Paket sewa tetap" value={period} onChange={(event) => setPeriod(event.target.value)} options={Object.entries(periodLabels)} />
           <SelectField label="Metode pembayaran" value={method} onChange={(event) => setMethod(event.target.value)} options={Object.entries(paymentLabels)} />
           <TextField label="Uang muka sewa (DP)" type="number" min="0" max={total} value={downPayment} onChange={(event) => setDownPayment(event.target.value)} />
+          <TextField label="Potongan harga (Rp)" type="number" min="0" max={subtotal} step="1" value={discountAmount} onChange={(event) => setDiscountAmount(event.target.value)} />
           <TextField label={`Deposit dibayar (maks. ${money(selectedDevice?.deposit_amount || 0)})`} type="number" min="0" max={selectedDevice?.deposit_amount || 0} value={depositPaid} onChange={(event) => setDepositPaid(event.target.value)} />
         </div>
         <TextAreaField label="Catatan perjanjian" value={notes} onChange={(event) => setNotes(event.target.value)} rows="3" maxLength={1500} placeholder="Syarat khusus, kelengkapan, atau catatan serah terima…" />
-        {scheduleMode === 'time' && rate <= 0 && <div className="form-error" role="alert">Isi tarif {periodLabels[period].toLowerCase()} unit pada menu Unit iPhone sebelum melanjutkan.</div>}
-        {period === 'six_hour' && durationMinutes > 0 && !validSixHourDuration && <div className="form-error" role="alert">Durasi paket 6 jam harus kelipatan tepat 6 jam (6, 12, 18 jam, dan seterusnya).</div>}
-        <div className="form-actions"><button className="button primary" disabled={busy || !validRange || !validSixHourDuration || !selectedDevice || !selectedAvailable || !customerId || (scheduleMode === 'time' && rate <= 0)}><Check size={15} /> Buat transaksi sewa</button></div>
+        {rate <= 0 && <div className="form-error" role="alert">Isi tarif paket {periodLabels[period].toLowerCase()} unit pada menu Unit iPhone sebelum melanjutkan.</div>}
+        {!discountValid && <div className="form-error" role="alert">Potongan harus berupa rupiah bulat dan tidak boleh melebihi subtotal sewa.</div>}
+        {!reservationFits && <div className="form-error" role="alert">Jadwal paket tidak sesuai dengan rentang reservasi. Sesuaikan waktu mulai atau batalkan reservasi lama.</div>}
+        <div className="form-actions"><button className="button primary" disabled={busy || !validRange || !discountValid || downPaymentValue > total || !reservationFits || !selectedDevice || !selectedAvailable || !customerId || rate <= 0}><Check size={15} /> Buat transaksi sewa</button></div>
       </form>
-      <aside className="panel quote-panel"><div className="panel-heading"><div><h2>Ringkasan biaya</h2><p>{period === 'six_hour' ? 'Durasi wajib kelipatan 6 jam penuh.' : scheduleMode === 'time' ? 'Tarif dihitung proporsional per menit.' : 'Tarif paket dihitung sesuai periode.'}</p></div><Wallet size={20} /></div>
-        <div className="quote-row"><span>Durasi</span><b>{scheduleMode === 'time' ? `${Math.floor(durationMinutes / 60)} jam ${durationMinutes % 60} menit` : `${days || 0} hari`}</b></div>
-        <div className="quote-row"><span>Tarif {periodLabels[period]?.toLowerCase()}</span><b>{money(rate)}</b></div>
-        <div className="quote-row"><span>{scheduleMode === 'time' ? 'Perhitungan' : 'Jumlah periode ditagih'}</span><b>{period === 'six_hour' ? `${durationMinutes / 360 || 0} blok 6 jam` : period === 'hour' ? `${durationMinutes} menit` : period === 'day' ? days : period === 'week' ? Math.ceil(days / 7) : Math.ceil(days / 30)}</b></div>
+      <aside className="panel quote-panel"><div className="panel-heading"><div><h2>Ringkasan biaya</h2><p>Durasi paket dan jatuh tempo dihitung otomatis.</p></div><Wallet size={20} /></div>
+        <div className="quote-row"><span>Durasi paket</span><b>{periodLabels[period]}</b></div>
+        <div className="quote-row"><span>Waktu sewa</span><b>{dateTimeLabel(startAt)} – {dateTimeLabel(dueAt)}</b></div>
+        <div className="quote-row"><span>Tarif paket</span><b>{money(rate)}</b></div>
+        <div className="quote-row"><span>Subtotal sewa</span><b>{money(subtotal)}</b></div>
+        <div className="quote-row"><span>Potongan harga</span><b>- {money(discountValid ? discount : 0)}</b></div>
         <div className="quote-row quote-total"><span>Total sewa</span><b>{money(total)}</b></div>
         <div className="quote-row"><span>Deposit unit</span><b>{money(selectedDevice?.deposit_amount || 0)}</b></div>
         <div className="quote-row"><span>DP sewa</span><b>{money(Number(downPayment) || 0)}</b></div>
         <div className="quote-row"><span>Sisa pembayaran sewa</span><b>{money(balance)}</b></div>
-        <div className="quote-note">Deposit dicatat terpisah dari pendapatan sewa. Harga minggu/bulan dihitung penuh untuk setiap periode yang dimulai; 1 bulan = 30 hari.</div>
+        <div className="quote-note">Potongan mengurangi total sewa dan tercatat pada invoice. Deposit tetap dicatat terpisah.</div>
       </aside>
     </div>
   </>
@@ -565,8 +572,8 @@ function Returns({ data, execute, token, notify, busy }) {
   const [notes, setNotes] = useState('')
   const item = selected?.items[0]
   const returnDate = returnedAt.slice(0, 10)
-  const returnDateTime = selected?.rental_type === 'hourly' ? returnedAt : `${returnDate}T23:59`
-  const late = selected?.rental_type === 'hourly'
+  const returnDateTime = selected?.schedule_mode === 'time' ? returnedAt : `${returnDate}T23:59`
+  const late = selected?.schedule_mode === 'time'
     ? calculateProratedLateFee(minutesLate(selected.due_at, returnDateTime), item?.rate_day || 0)
     : selected && returnDate > selected.due_date
       ? calculateLateFee(daysLate(selected.due_date, returnDate), item?.rate_day || 0)
@@ -582,7 +589,7 @@ function Returns({ data, execute, token, notify, busy }) {
     event.preventDefault()
     if (!selected) return
     const saved = await execute(() => window.rentalApi.processReturn({
-      token, rental_id: selected.id, returned_at: selected.rental_type === 'hourly' ? returnedAt : returnDate, condition, imei_checked: imeiChecked,
+      token, rental_id: selected.id, returned_at: selected.schedule_mode === 'time' ? returnedAt : returnDate, condition, imei_checked: imeiChecked,
       accessories_checked: accessoriesChecked, photo_name: photo?.storedName || '', photo_label: photo?.originalName || '',
       damage_fee: Number(damageFee) || 0, device_status: deviceStatus, notes, payment_method: method, extra_paid: Number(extraPaid) || 0,
     }), 'Pengembalian berhasil dicatat.')
@@ -602,9 +609,9 @@ function Returns({ data, execute, token, notify, busy }) {
       <form className="panel form-panel" onSubmit={submit}>
         <div className="panel-heading"><div><h2>Formulir pengembalian</h2><p>{active.length} penyewaan masih aktif</p></div><ClipboardCheck size={20} /></div>
         <SelectField label="Transaksi sewa" value={rentalId} onChange={(event) => setRentalId(event.target.value)} required options={[['', 'Pilih transaksi aktif'], ...active.map((rental) => [String(rental.id), `${rental.code} · ${rental.customer?.full_name} · ${rental.items[0]?.model}`])]} />
-        {selected && <div className="device-summary"><Smartphone size={18} /><div><b>{item?.model} · IMEI {item?.imei}</b><span>Aksesori dipinjamkan: {item?.accessories_snapshot || 'Tidak tercatat'} · Jatuh tempo {selected.rental_type === 'hourly' ? dateTimeLabel(selected.due_at) : dateLabel(selected.due_date)}</span></div></div>}
+        {selected && <div className="device-summary"><Smartphone size={18} /><div><b>{item?.model} · IMEI {item?.imei}</b><span>Aksesori dipinjamkan: {item?.accessories_snapshot || 'Tidak tercatat'} · Jatuh tempo {selected.schedule_mode === 'time' ? dateTimeLabel(selected.due_at) : dateLabel(selected.due_date)}</span></div></div>}
         <div className="form-grid two">
-          <TextField label={selected?.rental_type === 'hourly' ? 'Waktu kembali aktual' : 'Tanggal kembali aktual'} type={selected?.rental_type === 'hourly' ? 'datetime-local' : 'date'} value={selected?.rental_type === 'hourly' ? returnedAt : returnDate} onChange={(event) => setReturnedAt(selected?.rental_type === 'hourly' ? event.target.value : `${event.target.value}T23:59`)} required min={selected?.rental_type === 'hourly' ? selected.start_at : selected?.start_date} />
+          <TextField label={selected?.schedule_mode === 'time' ? 'Waktu kembali aktual' : 'Tanggal kembali aktual'} type={selected?.schedule_mode === 'time' ? 'datetime-local' : 'date'} value={selected?.schedule_mode === 'time' ? returnedAt : returnDate} onChange={(event) => setReturnedAt(selected?.schedule_mode === 'time' ? event.target.value : `${event.target.value}T23:59`)} required min={selected?.schedule_mode === 'time' ? selected.start_at : selected?.start_date} />
           <SelectField label="Kondisi saat kembali" value={condition} onChange={(event) => setCondition(event.target.value)} options={Object.entries(conditionLabels)} />
         </div>
         <div className="check-list">
@@ -644,17 +651,16 @@ function Returns({ data, execute, token, notify, busy }) {
 function Reservations({ data, execute, token, busy, onConvert }) {
   const [customerId, setCustomerId] = useState('')
   const [deviceId, setDeviceId] = useState('')
-  const [scheduleMode, setScheduleMode] = useState('all_day')
+  const [period, setPeriod] = useState('one_hour')
   const [startAt, setStartAt] = useState(`${plusDays(localDate(), 1)}T09:00`)
-  const [endAt, setEndAt] = useState(`${plusDays(localDate(), 2)}T10:00`)
+  const endAt = addLocalMinutes(startAt, rentalPackages[period].durationMinutes)
   const [notes, setNotes] = useState('')
   const startDate = startAt.slice(0, 10)
   const endDate = endAt.slice(0, 10)
-  const scheduleStart = scheduleMode === 'time' ? startAt : startDate
-  const scheduleEnd = scheduleMode === 'time' ? endAt : endDate
-  const validRange = scheduleMode === 'time' ? endAt > startAt : endDate >= startDate
+  const scheduleMode = 'time'
+  const validRange = Boolean(startAt && endAt && endAt > startAt)
   const available = validRange
-    ? data.devices.filter((device) => isDeviceFree(data, device.id, scheduleStart, scheduleEnd, null, scheduleMode))
+    ? data.devices.filter((device) => isDeviceFree(data, device.id, startAt, endAt, null, scheduleMode))
     : []
   const submit = async (event) => {
     event.preventDefault()
@@ -678,29 +684,17 @@ function Reservations({ data, execute, token, busy, onConvert }) {
         {data.reservations.filter((item) => item.status === 'confirmed').length ? <div className="table-scroll"><table><thead><tr><th>KODE</th><th>PELANGGAN</th><th>UNIT</th><th>JADWAL</th><th></th></tr></thead><tbody>{data.reservations.filter((item) => item.status === 'confirmed').map((reservation) => {
           const device = data.devices.find((item) => item.id === reservation.device_id)
           const customer = data.customers.find((item) => item.id === reservation.customer_id)
-          return <tr key={reservation.id}><td className="strong">{reservation.code}</td><td>{customer?.full_name}</td><td>{device?.model} · {device?.imei}</td><td>{reservation.schedule_mode === 'time' ? `${dateTimeLabel(reservation.start_at)} – ${dateTimeLabel(reservation.end_at)}` : `${dateLabel(reservation.start_date)} – ${dateLabel(reservation.end_date)}`}<small>{reservation.schedule_mode === 'time' ? 'Jam tertentu' : 'Satu hari penuh'}</small></td><td><div className="button-row"><button className="button small-button" onClick={() => onConvert(reservation)}>Buat sewa</button><button className="button danger-outline small-button" disabled={busy} onClick={() => cancel(reservation)}>Batalkan</button></div></td></tr>
+          const duration = reservation.schedule_mode === 'time' ? calculateRentalMinutes(reservation.start_at, reservation.end_at) : null
+          const packageLabel = duration === null ? 'Jadwal lama' : Object.values(rentalPackages).find((item) => item.durationMinutes === duration)?.label || 'Jadwal lama'
+          return <tr key={reservation.id}><td className="strong">{reservation.code}</td><td>{customer?.full_name}</td><td>{device?.model} · {device?.imei}</td><td>{reservation.schedule_mode === 'time' ? `${dateTimeLabel(reservation.start_at)} – ${dateTimeLabel(reservation.end_at)}` : `${dateLabel(reservation.start_date)} – ${dateLabel(reservation.end_date)}`}<small>{packageLabel}</small></td><td><div className="button-row"><button className="button small-button" onClick={() => onConvert(reservation)}>Buat sewa</button><button className="button danger-outline small-button" disabled={busy} onClick={() => cancel(reservation)}>Batalkan</button></div></td></tr>
         })}</tbody></table></div> : <EmptyState title="Belum ada reservasi" subtitle="Buat reservasi pada formulir di sebelah." />}
       </section>
       <form className="panel form-panel" onSubmit={submit}><div className="panel-heading"><div><h2>Reservasi unit</h2><p>Ketersediaan diperiksa ulang saat disimpan.</p></div><CalendarDays size={20} /></div>
         <SelectField label="Pelanggan" value={customerId} onChange={(event) => setCustomerId(event.target.value)} required options={[['', 'Pilih pelanggan'], ...data.customers.filter((item) => item.status === 'active').map((item) => [String(item.id), `${item.full_name} · ${item.phone}`])]} />
-        <SelectField label="Jadwal reservasi" value={scheduleMode} onChange={(event) => {
-          const nextMode = event.target.value
-          if (nextMode === 'time' && scheduleMode !== 'time') {
-            const nextEnd = new Date(startAt)
-            nextEnd.setHours(nextEnd.getHours() + 1)
-            setEndAt(localDateTime(nextEnd))
-          }
-          setScheduleMode(nextMode)
-        }} options={ [['all_day', 'Satu hari penuh'], ['time', 'Rentang tanggal & jam']] } />
-        <div className="form-grid two">{scheduleMode === 'time'
-          ? <>
-            <TextField label="Mulai reservasi" type="datetime-local" min={localDateTime()} value={startAt} onChange={(event) => setStartAt(event.target.value)} required />
-            <TextField label="Selesai reservasi" type="datetime-local" min={startAt} value={endAt} onChange={(event) => setEndAt(event.target.value)} required />
-          </>
-          : <>
-            <TextField label="Mulai" type="date" min={localDate()} value={startDate} onChange={(event) => setStartAt(`${event.target.value}T${startAt.slice(11, 16)}`)} required />
-            <TextField label="Selesai" type="date" min={startDate} value={endDate} onChange={(event) => setEndAt(`${event.target.value}T${endAt.slice(11, 16)}`)} required />
-          </>}
+        <SelectField label="Paket reservasi" value={period} onChange={(event) => setPeriod(event.target.value)} options={Object.entries(periodLabels)} />
+        <div className="form-grid two">
+          <TextField label="Mulai reservasi" type="datetime-local" min={localDateTime()} value={startAt} onChange={(event) => setStartAt(event.target.value)} required />
+          <TextField label="Selesai otomatis" type="datetime-local" value={endAt} readOnly />
         </div>
         <SelectField label={`Unit tersedia (${available.length})`} value={deviceId} onChange={(event) => setDeviceId(event.target.value)} required options={[['', 'Pilih unit'], ...available.map((item) => [String(item.id), `${item.model} ${item.capacity_gb} GB · ${item.imei}`])]} />
         <TextAreaField label="Catatan" value={notes} onChange={(event) => setNotes(event.target.value)} rows="3" maxLength={500} />
@@ -802,6 +796,8 @@ function Reports({ data, execute, token, role }) {
   const payments = data.payments.filter((payment) => payment.paid_at.slice(0, 10) >= startDate && payment.paid_at.slice(0, 10) <= endDate)
   const revenuePayments = payments.filter((payment) => ['rent', 'late_fee', 'damage_fee'].includes(payment.kind))
   const rentRevenue = revenuePayments.filter((payment) => payment.kind === 'rent').reduce((sum, payment) => sum + payment.amount, 0)
+  const periodRentals = data.rentals.filter((rental) => rental.created_at.slice(0, 10) >= startDate && rental.created_at.slice(0, 10) <= endDate)
+  const discountTotal = periodRentals.reduce((sum, rental) => sum + (rental.discount_amount || 0), 0)
   const fees = revenuePayments.filter((payment) => ['late_fee', 'damage_fee'].includes(payment.kind)).reduce((sum, payment) => sum + payment.amount, 0)
     + data.returns.filter((record) => record.returned_at.slice(0, 10) >= startDate && record.returned_at.slice(0, 10) <= endDate).reduce((sum, record) => sum + record.deposit_deduction, 0)
   const depositsHeld = data.rentals.filter((rental) => rental.status === 'active').reduce((sum, rental) => sum + rental.paidDeposit, 0)
@@ -823,6 +819,10 @@ function Reports({ data, execute, token, role }) {
       const rental = data.rentals.find((item) => item.id === record.rental_id)
       return [record.returned_at, rental?.code || '', rental?.customer?.full_name || '', record.late_fee, record.damage_fee, record.deposit_deduction, record.deposit_refund, record.outstanding_fee]
     })
+    const rentalRows = periodRentals.map((rental) => [
+      rental.created_at, rental.code, rental.customer?.full_name || '', rentalDurationLabel(rental),
+      rental.subtotal ?? rental.rent_total, rental.discount_amount || 0, rental.rent_total,
+    ])
     const filename = `laporan-penyewaan-${startDate}-${endDate}.xlsx`
     const sheets = [
       {
@@ -833,12 +833,14 @@ function Reports({ data, execute, token, role }) {
           ['Periode akhir', endDate],
           ['Jumlah pembayaran', payments.length],
           ['Pendapatan sewa', rentRevenue],
+          ['Potongan harga', discountTotal],
           ['Deposit diterima', summaryByType('deposit')],
           ['Denda & kerusakan', fees],
           ['Deposit ditahan saat ini', depositsHeld],
         ],
       },
       { name: 'Pembayaran', headers: ['Tanggal', 'Kode sewa', 'Pelanggan', 'Jenis pembayaran', 'Metode', 'Jumlah'], rows: paymentRows },
+      { name: 'Transaksi sewa', headers: ['Tanggal', 'Kode sewa', 'Pelanggan', 'Paket', 'Subtotal', 'Potongan harga', 'Total setelah potongan'], rows: rentalRows },
       {
         name: 'Pengembalian',
         headers: ['Tanggal', 'Kode sewa', 'Pelanggan', 'Denda keterlambatan', 'Biaya kerusakan', 'Potongan deposit', 'Refund deposit', 'Sisa tagihan'],
@@ -863,6 +865,7 @@ function Reports({ data, execute, token, role }) {
       <Metric icon={CreditCard} label="Deposit diterima" value={money(summaryByType('deposit'))} hint="Deposit yang masuk pada periode" color="purple" />
       <Metric icon={FileText} label="Denda & kerusakan" value={money(fees)} hint="Pembayaran biaya pengembalian" color="orange" />
       <Metric icon={History} label="Deposit ditahan" value={money(depositsHeld)} hint="Deposit belum diselesaikan" color="green" />
+      <Metric icon={Wallet} label="Potongan harga" value={money(discountTotal)} hint="Potongan dari transaksi pada periode" color="slate" />
     </section>
     <div className="dashboard-columns">
       <section className="panel table-panel"><div className="panel-heading"><div><h2>Pembayaran pada periode</h2><p>Termasuk DP, pelunasan, deposit, dan pengembalian deposit.</p></div></div>
@@ -915,26 +918,85 @@ function UsersPage({ data, execute, token, currentUser, busy }) {
   </>
 }
 
+function PrinterSettings({ token, execute, busy }) {
+  const [printers, setPrinters] = useState([])
+  const [printerName, setPrinterName] = useState('')
+  const [paperWidth, setPaperWidth] = useState('58')
+  const [error, setError] = useState('')
+  const [loading, setLoading] = useState(true)
+  const refresh = useCallback(async () => {
+    setLoading(true)
+    setError('')
+    try {
+      const config = await window.rentalApi.getPrinterConfiguration({ token })
+      setPrinters(config.printers)
+      setPrinterName(config.printerName)
+      setPaperWidth(String(config.paperWidth))
+    } catch (loadError) {
+      setError(loadError.message || 'Daftar printer tidak dapat dimuat.')
+    } finally {
+      setLoading(false)
+    }
+  }, [token])
+  useEffect(() => { refresh() }, [refresh])
+  const save = async (event) => {
+    event.preventDefault()
+    const saved = await execute(() => window.rentalApi.savePrinterConfiguration({
+      token, printer_name: printerName, paper_width: Number(paperWidth),
+    }), 'Pengaturan printer thermal berhasil disimpan.')
+    if (saved !== null) await refresh()
+  }
+  const savedPrinterUnavailable = Boolean(printerName && !printers.some((printer) => printer.name === printerName))
+  return <>
+    <PageHeading eyebrow="PENGATURAN" title="Printer thermal" subtitle="Pilih printer Windows dan sesuaikan nota untuk kertas 58 atau 80 mm." action={<button className="button secondary" onClick={refresh} disabled={loading}><RefreshCw size={15} /> Muat ulang printer</button>} />
+    <form className="panel form-panel printer-settings" onSubmit={save}>
+      <div className="panel-heading"><div><h2>Printer nota</h2><p>Printer Bluetooth harus sudah dipasangkan dan ditambahkan di Windows.</p></div><Printer size={20} /></div>
+      <SelectField label="Printer yang terhubung" value={printerName} onChange={(event) => setPrinterName(event.target.value)} required disabled={loading} options={[
+        ['', loading ? 'Memuat daftar printer…' : 'Pilih printer thermal'],
+        ...(savedPrinterUnavailable ? [[printerName, `${printerName} · tidak terhubung`]] : []),
+        ...printers.map((printer) => [printer.name, `${printer.displayName}${printer.isDefault ? ' · Default' : ''}`]),
+      ]} />
+      <SelectField label="Lebar kertas" value={paperWidth} onChange={(event) => setPaperWidth(event.target.value)} options={ [['58', '58 mm'], ['80', '80 mm']] } />
+      <div className="quote-note">Jika printer iWare tidak muncul, pasangkan melalui Pengaturan Windows → Bluetooth & perangkat → Printer & pemindai, lalu muat ulang daftar.</div>
+      {error && <div className="form-error" role="alert">{error}</div>}
+      {!loading && printers.length === 0 && <div className="form-error" role="status">Windows belum menemukan printer. Pastikan driver printer terpasang dan statusnya online.</div>}
+      {savedPrinterUnavailable && <div className="form-error" role="status">Printer tersimpan tidak tersedia. Sambungkan kembali atau pilih printer lain dari daftar Windows.</div>}
+      <button className="button primary" disabled={busy || loading || !printerName || savedPrinterUnavailable}><Check size={15} /> Simpan pengaturan printer</button>
+    </form>
+  </>
+}
+
 function RentalReceipt({ rental, data, onClose, token, notify }) {
   const device = rental.items[0]
   const paymentRecords = data.payments.filter((payment) => payment.rental_id === rental.id)
   const returnRecord = data.returns.find((record) => record.rental_id === rental.id)
-  const printReceipt = (thermal = false) => {
-    const cleanup = () => document.body.classList.remove('thermal-print')
-    document.body.classList.toggle('thermal-print', thermal)
-    window.addEventListener('afterprint', cleanup, { once: true })
+  const printReceipt = () => {
     window.print()
   }
+  const printThermalReceipt = async () => {
+    try {
+      const config = await window.rentalApi.getPrinterConfiguration({ token })
+      document.body.dataset.thermalWidth = String(config.paperWidth)
+      document.body.classList.add('thermal-print')
+      await window.rentalApi.printThermalReceipt({ token, rental_id: rental.id })
+      notify(`Nota dikirim ke ${config.printerName}.`)
+    } catch (error) {
+      notify(error.message || 'Nota thermal gagal dicetak.')
+    } finally {
+      document.body.classList.remove('thermal-print')
+      delete document.body.dataset.thermalWidth
+    }
+  }
   return <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}><section className="receipt-modal">
-    <div className="receipt-heading"><div><span className="brand-icon"><Smartphone size={18} /></span><span><b>SEWAPHONE</b><small>INVOICE & BUKTI SERAH TERIMA</small></span></div><button className="icon-button no-print" aria-label="Tutup invoice" onClick={onClose}><X size={18} /></button></div>
+    <div className="receipt-heading"><div><span className="brand-icon"><Smartphone size={18} /></span><span><b>AUMI SEWA IPHONE</b><small>INVOICE & BUKTI SERAH TERIMA</small></span></div><button className="icon-button no-print" aria-label="Tutup invoice" onClick={onClose}><X size={18} /></button></div>
     <div className="receipt-title"><h2>{rental.code}</h2><StatusBadge value={rentalStatus(rental)} /></div>
     <div className="receipt-grid"><div><small>Pelanggan</small><b>{rental.customer?.full_name}</b><span>Telepon: {rental.customer?.phone}</span></div><div><small>Perangkat</small><b>{device?.model} · {device?.capacity_gb} GB · {device?.color}</b><span>IMEI: {device?.imei_snapshot || device?.imei}</span><span>Aksesori: {device?.accessories_snapshot || '—'}</span></div></div>
-    <div className="receipt-grid"><div><small>Periode sewa</small><b>{rentalScheduleLabel(rental)}</b><span>{rentalDurationLabel(rental)} · Tarif {rentalPeriodLabel(rental).toLowerCase()} {money(rental.rate_amount)}</span></div><div><small>Pembayaran</small><b>Total sewa {money(rental.rent_total)}</b><span>DP {money(rental.down_payment)} · Sisa {money(rental.balance)}</span><span>Deposit diterima {money(rental.paidDeposit)} / {money(rental.deposit_amount)}</span></div></div>
+    <div className="receipt-grid"><div><small>Periode sewa</small><b>{rentalScheduleLabel(rental)}</b><span>{rentalDurationLabel(rental)} · Tarif paket {money(rental.rate_amount)}</span></div><div><small>Pembayaran</small><b>Total sewa {money(rental.rent_total)}</b><span>Subtotal {money(rental.subtotal ?? rental.rent_total)} · Potongan {money(rental.discount_amount || 0)}</span><span>DP {money(rental.down_payment)} · Sisa {money(rental.balance)}</span><span>Deposit diterima {money(rental.paidDeposit)} / {money(rental.deposit_amount)}</span></div></div>
     {rental.agreement_notes && <div className="receipt-notes"><b>Catatan perjanjian</b><p>{rental.agreement_notes}</p></div>}
     {paymentRecords.length > 0 && <div className="receipt-notes"><b>Riwayat pembayaran</b>{paymentRecords.map((payment) => <p key={payment.id}>{dateTimeLabel(payment.paid_at)} · {paymentKindLabels[payment.kind]} · {paymentLabels[payment.method]} · {money(payment.amount)}</p>)}</div>}
-    {returnRecord && <div className="receipt-notes"><b>Pengembalian</b><p>{rental.rental_type === 'hourly' ? dateTimeLabel(returnRecord.returned_at) : dateLabel(returnRecord.returned_at)} · {conditionLabels[returnRecord.condition]} · Denda {money(returnRecord.late_fee)} · Kerusakan {money(returnRecord.damage_fee)} · Deposit kembali {money(returnRecord.deposit_refund)}</p>{returnRecord.photo_name && <button className="text-button no-print" onClick={() => openAttachment(token, returnRecord.photo_name, notify)}>Buka foto kondisi</button>}</div>}
+    {returnRecord && <div className="receipt-notes"><b>Pengembalian</b><p>{rental.schedule_mode === 'time' ? dateTimeLabel(returnRecord.returned_at) : dateLabel(returnRecord.returned_at)} · {conditionLabels[returnRecord.condition]} · Denda {money(returnRecord.late_fee)} · Kerusakan {money(returnRecord.damage_fee)} · Deposit kembali {money(returnRecord.deposit_refund)}</p>{returnRecord.photo_name && <button className="text-button no-print" onClick={() => openAttachment(token, returnRecord.photo_name, notify)}>Buka foto kondisi</button>}</div>}
     <div className="receipt-signatures"><span>Diserahkan oleh<br /><br />____________________</span><span>Diterima pelanggan<br /><br />____________________</span></div>
-    <div className="button-row no-print"><button className="button primary" onClick={() => printReceipt(true)}><Printer size={15} /> Cetak thermal 58 mm</button><button className="button secondary" onClick={() => printReceipt()}><Printer size={15} /> Cetak / simpan PDF</button><button className="button secondary" onClick={onClose}>Tutup</button></div>
+    <div className="button-row no-print"><button className="button primary" onClick={printThermalReceipt}><Printer size={15} /> Cetak thermal</button><button className="button secondary" onClick={() => printReceipt()}><Printer size={15} /> Cetak / simpan PDF</button><button className="button secondary" onClick={onClose}>Tutup</button></div>
   </section></div>
 }
 
@@ -1046,13 +1108,13 @@ function App() {
           ['Ringkasan', LayoutDashboard], ['Unit iPhone', Smartphone], ['Pelanggan', Users],
           ['Sewa Baru', Plus], ['Transaksi & Riwayat', ClipboardList], ['Pengembalian', ClipboardCheck],
           ['Kalender', CalendarDays], ['Riwayat & Laporan', BarChart3], ['Maintenance', Wrench],
-          ['Pengguna & Aktivitas', ShieldCheck],
+          ['Pengguna & Aktivitas', ShieldCheck], ['Printer Thermal', Printer],
         ]
       : [['Sewa Baru', Plus], ['Transaksi & Riwayat', ClipboardList], ['Pengembalian', ClipboardCheck], ['Kalender', CalendarDays]]
     return items
   }, [user?.role])
 
-  if (!authState) return <div className="loading-screen"><span className="brand-icon"><Smartphone size={20} /></span>{authError ? <span>{authError}</span> : <span>Menyiapkan SewaPhone…</span>}</div>
+  if (!authState) return <div className="loading-screen"><span className="brand-icon"><Smartphone size={20} /></span>{authError ? <span>{authError}</span> : <span>Menyiapkan Aumi Sewa iPhone…</span>}</div>
   if (!user || !data) return <LoginPanel setupRequired={authState.setupRequired} recoveryMode={authState.recoveryMode} onAuthenticated={authenticated} />
 
   const selectRental = (rental) => setSelectedRental(rental)
@@ -1067,6 +1129,7 @@ function App() {
     case 'Riwayat & Laporan': content = user.role === 'admin' ? <Reports data={data} execute={execute} token={user.token} role={user.role} /> : null; break
     case 'Maintenance': content = user.role === 'admin' ? <Maintenance data={data} execute={execute} token={user.token} busy={busy} /> : null; break
     case 'Pengguna & Aktivitas': content = user.role === 'admin' ? <UsersPage data={data} execute={execute} token={user.token} currentUser={user} busy={busy} /> : null; break
+    case 'Printer Thermal': content = user.role === 'admin' ? <PrinterSettings token={user.token} execute={execute} busy={busy} /> : null; break
     default: content = user.role === 'admin'
       ? <Dashboard data={data} onPage={setPage} onSelectRental={selectRental} />
       : <NewRental data={data} execute={execute} token={user.token} busy={busy} onSelectRental={selectRental} notify={setNotice} prefill={rentalDraft} onComplete={() => setRentalDraft(null)} />
@@ -1074,11 +1137,11 @@ function App() {
 
   return <div className={`app-shell ${selectedRental ? 'printing-receipt' : ''}`}>
     <aside className="sidebar">
-      <div className="brand-lockup sidebar-brand"><span className="brand-icon"><Smartphone size={21} /></span><span><b>SewaPhone</b><small>IPHONE RENTAL</small></span></div>
+      <div className="brand-lockup sidebar-brand"><span className="brand-icon"><Smartphone size={21} /></span><span><b>Aumi Sewa iPhone</b><small>IPHONE RENTAL</small></span></div>
       <div className="nav-caption">MENU UTAMA</div><nav>{navigation.map(([name, Icon]) => <button key={name} className={`nav-item ${page === name ? 'active' : ''}`} onClick={() => setPage(name)}><Icon size={17} /><span>{name}</span>{page === name && <i />}</button>)}</nav>
       <div className="sidebar-bottom"><div className="security-card"><ShieldCheck size={17} /><b>Data tersimpan lokal</b><span>SQLite · {user.role === 'admin' ? 'Administrator' : 'Kasir'}</span></div><button className="user-card" onClick={logout}><span className="avatar">{user.username.slice(0, 1).toUpperCase()}</span><span className="user-caption"><b>{user.username}</b><small>{user.role === 'admin' ? 'Administrator' : 'Kasir'}</small></span><LogOut size={16} /></button></div>
     </aside>
-    <main className="main-area"><header className="topbar"><div className="breadcrumb">SewaPhone <span>/</span> <b>{page}</b></div><div className="topbar-right"><span className="status-dot" /> Tersimpan otomatis
+    <main className="main-area"><header className="topbar"><div className="breadcrumb">Aumi Sewa iPhone <span>/</span> <b>{page}</b></div><div className="topbar-right"><span className="status-dot" /> Tersimpan otomatis
       {updateStatus.state !== 'unavailable' && <div className="update-controls"><span>{updateText}</span>{updateStatus.state === 'downloaded'
         ? <button className="button primary" onClick={installUpdate}><Download size={13} /> Pasang</button>
         : <button className="button secondary" onClick={checkForUpdates} disabled={['checking', 'downloading'].includes(updateStatus.state)}><RefreshCw size={13} /> Cek update</button>}</div>}
