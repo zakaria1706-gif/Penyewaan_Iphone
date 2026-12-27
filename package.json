@@ -1,6 +1,6 @@
 {
   "name": "kasirku-desktop",
-  "version": "1.0.7",
+  "version": "1.0.8",
   "private": true,
   "author": "Aumi Sewa iPhone",
   "type": "module",
@@ -57,6 +57,7 @@
       "package.json"
     ],
     "asar": true,
+    "npmRebuild": false,
     "win": {
       "signAndEditExecutable": false,
       "icon": "resources/app-icon.ico",
