@@ -46,6 +46,8 @@ const conditionLabels = { good: 'Baik', minor_damage: 'Lecet ringan', damaged: '
 const rentalLabels = { active: 'Berjalan', returned: 'Dikembalikan', cancelled: 'Dibatalkan' }
 const returnDeviceLabels = { available: 'Tersedia', maintenance: 'Maintenance', damaged: 'Rusak', lost: 'Hilang' }
 const paymentKindLabels = { rent: 'Sewa', late_fee: 'Denda', damage_fee: 'Kerusakan' }
+const hasAdminAccess = (role) => role === 'admin' || role === 'super_admin'
+const roleLabel = (role) => role === 'super_admin' ? 'Super admin' : role === 'admin' ? 'Admin' : 'Kasir'
 const rentalScheduleLabel = (rental) => rental.schedule_mode === 'time'
   ? `${dateTimeLabel(rental.start_at)} – ${dateTimeLabel(rental.due_at)}`
   : `${dateLabel(rental.start_date)} – ${dateLabel(rental.due_date)}`
@@ -200,12 +202,12 @@ function LoginPanel({ setupRequired, recoveryMode, onAuthenticated }) {
     </section>
     <section className="auth-panel"><form className="auth-form" onSubmit={submit}>
       <span className="brand-icon"><ShieldCheck size={21} /></span><div className="eyebrow">{recoveryMode ? 'PEMULIHAN LOKAL' : setupRequired ? 'PENYIAPAN PERTAMA' : 'SELAMAT DATANG KEMBALI'}</div>
-      <h2>{recoveryMode ? recoveryComplete ? 'Pemulihan selesai' : 'Atur ulang akun admin' : setupRequired ? 'Buat akun admin' : 'Masuk ke Aumi Sewa iPhone'}</h2>
+      <h2>{recoveryMode ? recoveryComplete ? 'Pemulihan selesai' : 'Atur ulang akun admin' : setupRequired ? 'Buat akun super admin' : 'Masuk ke Aumi Sewa iPhone'}</h2>
       <p className="muted">{recoveryMode
         ? recoveryComplete
           ? 'Tutup aplikasi, lalu buka Aumi Sewa iPhone secara normal dan masuk dengan username serta password baru.'
           : 'Mode pemulihan hanya mengubah akun admin pertama. Data penyewaan dan lampiran tidak dihapus.'
-        : setupRequired ? 'Akun ini menjadi administrator pertama. Simpan password dengan aman.' : 'Gunakan akun admin atau kasir yang telah dibuat.'}</p>
+        : setupRequired ? 'Akun ini menjadi super admin pertama. Simpan password dengan aman.' : 'Gunakan akun super admin, admin, atau kasir yang telah dibuat.'}</p>
       {!recoveryComplete && <>
         <TextField label={recoveryMode ? 'Username admin baru' : 'Username'} autoComplete="username" value={username} onChange={(event) => setUsername(event.target.value)} required minLength={3} maxLength={32} autoFocus />
         <TextField label={recoveryMode ? 'Password baru' : 'Password'} type="password" autoComplete={setupRequired || recoveryMode ? 'new-password' : 'current-password'} value={password} onChange={(event) => setPassword(event.target.value)} required minLength={setupRequired || recoveryMode ? 10 : 1} maxLength={200} />
@@ -214,7 +216,7 @@ function LoginPanel({ setupRequired, recoveryMode, onAuthenticated }) {
       {error && <div className="form-error" role="alert">{error}</div>}
       {recoveryComplete
         ? <button className="button secondary full" type="button" onClick={() => window.close()}>Tutup aplikasi</button>
-        : <button className="button primary full" disabled={busy}>{busy ? 'Memproses…' : recoveryMode ? 'Reset akun admin' : setupRequired ? 'Buat akun admin' : 'Masuk'} <ArrowRight size={16} /></button>}
+        : <button className="button primary full" disabled={busy}>{busy ? 'Memproses…' : recoveryMode ? 'Reset akun admin' : setupRequired ? 'Buat akun super admin' : 'Masuk'} <ArrowRight size={16} /></button>}
       {(setupRequired || recoveryMode) && !recoveryComplete && <p className="security-hint"><CircleHelp size={15} /> Password minimum 10 karakter dan disimpan sebagai hash.</p>}
     </form></section>
   </main>
@@ -405,6 +407,11 @@ function UnitOption({ device }) {
 
 function NewRental({ data, execute, token, role, busy, onSelectRental, notify, prefill, onComplete }) {
   const [customerId, setCustomerId] = useState(prefill ? String(prefill.customer_id) : '')
+  const initialCustomer = data.customerLookup.find((customer) => customer.id === prefill?.customer_id)
+  const [identityNumber, setIdentityNumber] = useState(initialCustomer?.identity_number || '')
+  const [customerLookupMessage, setCustomerLookupMessage] = useState(initialCustomer ? `${initialCustomer.full_name} · ${initialCustomer.phone}` : '')
+  const [customerDialogOpen, setCustomerDialogOpen] = useState(false)
+  const [customerDraft, setCustomerDraft] = useState({ full_name: '', phone: '', address: '', emergency_contact: '' })
   const [deviceId, setDeviceId] = useState(prefill ? String(prefill.device_id) : '')
   const [reservationId, setReservationId] = useState(prefill?.id || null)
   const [startAt, setStartAt] = useState(prefill?.schedule_mode === 'time'
@@ -460,7 +467,41 @@ function NewRental({ data, execute, token, role, busy, onSelectRental, notify, p
     ? prefill.start_at
     : prefill ? `${prefill.start_date}T00:00` : localDateTime()
   const currentDateTime = localDateTime()
-  const startMin = role === 'admin'
+  const updateCustomerDraft = (key, value) => setCustomerDraft((current) => ({ ...current, [key]: value }))
+  const lookupCustomer = () => {
+    const identity = identityNumber.trim()
+    setCustomerId('')
+    if (!/^\d{16}$/.test(identity)) {
+      setCustomerLookupMessage('Masukkan NIK yang terdiri dari 16 angka.')
+      return
+    }
+    const customer = data.customerLookup.find((item) => item.identity_number.replace(/\D/g, '') === identity)
+    if (customer) {
+      if (customer.status !== 'active') {
+        setCustomerLookupMessage(`Pelanggan ${customer.status === 'blocked' ? 'diblokir' : 'diarsipkan'}; tidak dapat disewakan.`)
+        return
+      }
+      setCustomerId(String(customer.id))
+      setCustomerLookupMessage(`${customer.full_name} · ${customer.phone}`)
+      return
+    }
+    setCustomerDraft({ full_name: '', phone: '', address: '', emergency_contact: '' })
+    setCustomerDialogOpen(true)
+    setCustomerLookupMessage('Pelanggan baru — lengkapi data diri.')
+  }
+  const createCustomer = async (event) => {
+    event.preventDefault()
+    const customer = await execute(() => window.rentalApi.createRentalCustomer({
+      token,
+      customer: { ...customerDraft, identity_number: identityNumber.trim() },
+    }), 'Pelanggan berhasil ditambahkan.')
+    if (!customer || typeof customer !== 'object') return
+    setCustomerId(String(customer.id))
+    setIdentityNumber(customer.identity_number)
+    setCustomerLookupMessage(`${customer.full_name} · ${customer.phone}`)
+    setCustomerDialogOpen(false)
+  }
+  const startMin = hasAdminAccess(role)
     ? prefill ? reservationStartMin : undefined
     : reservationStartMin > currentDateTime ? reservationStartMin : currentDateTime
   const startMax = prefill?.schedule_mode === 'time'
@@ -500,7 +541,11 @@ function NewRental({ data, execute, token, role, busy, onSelectRental, notify, p
     <div className="rental-layout">
       <form className="panel form-panel rental-form" onSubmit={submit}>
         <div className="panel-heading"><div><h2>Detail penyewaan</h2><p>Satu transaksi mencatat satu unit iPhone secara individual.</p></div><ClipboardCheck size={20} /></div>
-        <SelectField label="Pelanggan" value={customerId} onChange={(event) => setCustomerId(event.target.value)} required disabled={Boolean(reservationId)} options={[['', 'Pilih pelanggan aktif'], ...data.customers.filter((customer) => customer.status === 'active').map((customer) => [String(customer.id), `${customer.full_name} · ${customer.phone}`])]} />
+        <div className="imei-entry">
+          <TextField label="NIK pelanggan (16 angka)" inputMode="numeric" pattern="[0-9]{16}" maxLength="16" value={identityNumber} onChange={(event) => { setIdentityNumber(event.target.value.replace(/\D/g, '').slice(0, 16)); setCustomerId(''); setCustomerLookupMessage('') }} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); lookupCustomer() } }} onBlur={lookupCustomer} required disabled={Boolean(reservationId)} />
+          <button type="button" className="button secondary" onClick={lookupCustomer} disabled={Boolean(reservationId)}>Periksa NIK</button>
+        </div>
+        {customerLookupMessage && <div className={`quote-note ${customerId ? '' : 'customer-lookup-note'}`} role="status">{customerLookupMessage}</div>}
         <div className="search-box full-search"><Search size={16} /><input value={filterQuery} onChange={(event) => setFilterQuery(event.target.value)} placeholder="Cari unit berdasarkan model atau IMEI…" /></div>
         <SelectField label={`Unit tersedia pada jadwal (${searchResults.length})`} value={deviceId} onChange={(event) => setDeviceId(event.target.value)} required disabled={Boolean(reservationId)} options={[['', 'Pilih unit iPhone'], ...searchResults.map((device) => [String(device.id), `${device.model} ${device.capacity_gb} GB · ${device.color} · IMEI ${device.imei}`])]} />
         {selectedDevice && <div className="device-summary"><Smartphone size={18} /><div><b>{selectedDevice.model} · {selectedDevice.capacity_gb} GB · {selectedDevice.color}</b><span>IMEI {selectedDevice.imei} · Baterai {selectedDevice.battery_health}% · Aksesori: {selectedDevice.accessories || '—'}</span></div></div>}
@@ -514,7 +559,7 @@ function NewRental({ data, execute, token, role, busy, onSelectRental, notify, p
           {paymentMode === 'partial' && <TextField label={`Jumlah dibayar (maks. ${money(Math.max(0, total - 1))})`} type="number" min="1" max={Math.max(1, total - 1)} step="1" value={partialPayment} onChange={(event) => setPartialPayment(event.target.value)} required />}
           <TextField label="Potongan harga (Rp)" type="number" min="0" max={subtotal} step="1" value={discountAmount} onChange={(event) => setDiscountAmount(event.target.value)} />
         </div>
-        {role === 'admin' && <div className="quote-note">Admin dapat mencatat waktu mulai sewa sebelum waktu sekarang. Kasir hanya dapat memilih waktu saat ini atau setelahnya.</div>}
+        {hasAdminAccess(role) && <div className="quote-note">Admin dapat mencatat waktu mulai sewa sebelum waktu sekarang. Kasir hanya dapat memilih waktu saat ini atau setelahnya.</div>}
         <TextAreaField label="Catatan perjanjian" value={notes} onChange={(event) => setNotes(event.target.value)} rows="3" maxLength={1500} placeholder="Syarat khusus, kelengkapan, atau catatan serah terima…" />
         {rate <= 0 && <div className="form-error" role="alert">Isi tarif paket {isMultiDay ? 'harian' : periodLabels[period].toLowerCase()} unit pada menu Unit iPhone sebelum melanjutkan.</div>}
         {isMultiDay && (!Number.isSafeInteger(numberOfDays) || numberOfDays < 2 || numberOfDays > 3650) && <div className="form-error" role="alert">Jumlah hari harus berupa bilangan bulat antara 2 dan 3.650.</div>}
@@ -535,6 +580,21 @@ function NewRental({ data, execute, token, role, busy, onSelectRental, notify, p
         <div className="quote-note">Pembayaran awal dicatat satu kali. Sisa pembayaran dapat dilunasi dari riwayat transaksi.</div>
       </aside>
     </div>
+    {customerDialogOpen && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setCustomerDialogOpen(false) }}>
+      <section className="receipt-modal rental-edit-modal" role="dialog" aria-modal="true" aria-labelledby="new-customer-title">
+        <div className="receipt-heading"><div><Users size={19} /><span><b id="new-customer-title">Pelanggan baru</b><small>NIK belum terdaftar. Lengkapi data diri untuk melanjutkan sewa.</small></span></div><button type="button" className="icon-button" aria-label="Tutup" onClick={() => setCustomerDialogOpen(false)}><X size={18} /></button></div>
+        <form className="form-panel" onSubmit={createCustomer}>
+          <TextField label="NIK" value={identityNumber} readOnly />
+          <div className="form-grid two">
+            <TextField label="Nama lengkap" value={customerDraft.full_name} onChange={(event) => updateCustomerDraft('full_name', event.target.value)} required maxLength={120} />
+            <TextField label="Telepon / WhatsApp" value={customerDraft.phone} onChange={(event) => updateCustomerDraft('phone', event.target.value)} required maxLength={40} />
+          </div>
+          <TextAreaField label="Alamat" value={customerDraft.address} onChange={(event) => updateCustomerDraft('address', event.target.value)} rows="2" maxLength={500} />
+          <TextField label="Kontak darurat (nama & nomor)" value={customerDraft.emergency_contact} onChange={(event) => updateCustomerDraft('emergency_contact', event.target.value)} maxLength={120} />
+          <div className="form-actions"><button type="button" className="button secondary" onClick={() => setCustomerDialogOpen(false)}>Batal</button><button className="button primary" disabled={busy}><Check size={15} /> Simpan pelanggan</button></div>
+        </form>
+      </section>
+    </div>}
   </>
 }
 
@@ -760,7 +820,7 @@ function Rentals({ data, execute, token, role, busy, onSelectRental }) {
           <select aria-label="Metode pembayaran" value={paymentMethods[rental.id] || rental.payment_method || 'cash'} onChange={(event) => setPaymentMethods((current) => ({ ...current, [rental.id]: event.target.value }))}>{Object.entries(paymentLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select>
           <button className="button small-button" disabled={busy || !selectedKind} onClick={() => pay(rental, selectedKind)}>Catat</button>
         </div> : <span className="muted">Lunas</span>}{returnRecord?.outstanding_fee > 0 && <small>Sisa biaya kembali {money(returnRecord.outstanding_fee)}</small>}</td>
-        <td><div className="button-row">{rental.status === 'active' && rental.schedule_mode === 'time' && <button className="button secondary small-button" disabled={busy} onClick={() => setExtendingRental(rental)}><CalendarDays size={13} /> Tambah waktu</button>}{role === 'admin' && rental.status === 'active' && <button className="button secondary small-button" disabled={busy} onClick={() => setEditingRental(rental)}><Pencil size={13} /> Edit</button>}</div></td>
+        <td><div className="button-row">{rental.status === 'active' && rental.schedule_mode === 'time' && <button className="button secondary small-button" disabled={busy} onClick={() => setExtendingRental(rental)}><CalendarDays size={13} /> Tambah waktu</button>}{hasAdminAccess(role) && rental.status === 'active' && <button className="button secondary small-button" disabled={busy} onClick={() => setEditingRental(rental)}><Pencil size={13} /> Edit</button>}</div></td>
       </tr>
       })}</tbody></table></div>
       {!filtered.length && <EmptyState title="Belum ada transaksi sewa" subtitle="Transaksi sewa baru akan tercatat di sini." />}
@@ -1066,7 +1126,7 @@ function Reports({ data, execute, token, role }) {
     await execute(() => window.rentalApi.backupDatabase({ token }), 'Backup database dan lampiran berhasil.')
   }
   return <>
-    <PageHeading eyebrow="LAPORAN" title="Laporan penyewaan" subtitle="Pendapatan sewa, biaya pengembalian, dan unit paling sering disewa." action={<div className="button-row"><button className="button secondary" onClick={exportExcel}><FileSpreadsheet size={15} /> Excel</button><button className="button secondary" onClick={exportPdf}><Printer size={15} /> PDF</button>{role === 'admin' && <button className="button secondary" onClick={backup}><HardDriveDownload size={15} /> Backup</button>}</div>} />
+    <PageHeading eyebrow="LAPORAN" title="Laporan penyewaan" subtitle="Pendapatan sewa, biaya pengembalian, dan unit paling sering disewa." action={<div className="button-row"><button className="button secondary" onClick={exportExcel}><FileSpreadsheet size={15} /> Excel</button><button className="button secondary" onClick={exportPdf}><Printer size={15} /> PDF</button>{hasAdminAccess(role) && <button className="button secondary" onClick={backup}><HardDriveDownload size={15} /> Backup</button>}</div>} />
     <section className="panel report-filter"><TextField label="Dari tanggal" type="date" value={startDate} onChange={(event) => setStartDate(event.target.value)} /><TextField label="Sampai tanggal" type="date" min={startDate} value={endDate} onChange={(event) => setEndDate(event.target.value)} /><span>{payments.length} pembayaran pada periode</span></section>
     <section className="metrics-grid report-metrics">
       <Metric icon={Wallet} label="Pendapatan sewa" value={money(rentRevenue)} hint="Pembayaran awal dan pelunasan" color="blue" />
@@ -1097,6 +1157,8 @@ function UsersPage({ data, execute, token, currentUser, busy }) {
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [role, setRole] = useState('cashier')
+  const roleOptions = [['cashier', 'Kasir'], ['admin', 'Admin']]
+  if (currentUser.role === 'super_admin') roleOptions.push(['super_admin', 'Super admin'])
   const submit = async (event) => {
     event.preventDefault()
     const saved = await execute(() => window.rentalApi.createUser({ token, username, password, role }), 'Akun pengguna berhasil dibuat.')
@@ -1106,15 +1168,15 @@ function UsersPage({ data, execute, token, currentUser, busy }) {
     await execute(() => window.rentalApi.setUserActive({ token, id: user.id, active: !user.active }), `Akun ${user.active ? 'dinonaktifkan' : 'diaktifkan'}.`)
   }
   return <>
-    <PageHeading eyebrow="KEAMANAN" title="Pengguna & aktivitas" subtitle="Admin mengelola akun; kasir melakukan transaksi tanpa akses pengaturan inventaris." />
+    <PageHeading eyebrow="KEAMANAN" title="Pengguna & aktivitas" subtitle="Kelola akun dan tinjau catatan aktivitas aplikasi." />
     <div className="management-grid">
       <section className="panel table-panel"><div className="panel-heading"><div><h2>Akun pengguna</h2><p>Password tidak pernah ditampilkan atau dikirim ke renderer.</p></div></div>
-        <div className="table-scroll"><table><thead><tr><th>USERNAME</th><th>ROLE</th><th>DIBUAT</th><th>STATUS</th><th></th></tr></thead><tbody>{(data.users || []).map((user) => <tr key={user.id}><td className="strong">{user.username}{user.id === currentUser.userId && <small>Sedang digunakan</small>}</td><td>{user.role === 'admin' ? 'Admin' : 'Kasir'}</td><td>{dateTimeLabel(user.created_at)}</td><td><StatusBadge value={user.active ? 'active' : 'blocked'} label={user.active ? 'Aktif' : 'Nonaktif'} /></td><td>{user.id !== currentUser.userId && <button className="button secondary small-button" disabled={busy} onClick={() => toggle(user)}>{user.active ? 'Nonaktifkan' : 'Aktifkan'}</button>}</td></tr>)}</tbody></table></div>
+        <div className="table-scroll"><table><thead><tr><th>USERNAME</th><th>ROLE</th><th>DIBUAT</th><th>STATUS</th><th></th></tr></thead><tbody>{(data.users || []).map((user) => <tr key={user.id}><td className="strong">{user.username}{user.id === currentUser.userId && <small>Sedang digunakan</small>}</td><td>{roleLabel(user.role)}</td><td>{dateTimeLabel(user.created_at)}</td><td><StatusBadge value={user.active ? 'active' : 'blocked'} label={user.active ? 'Aktif' : 'Nonaktif'} /></td><td>{user.id !== currentUser.userId && (currentUser.role === 'super_admin' || user.role !== 'super_admin') && <button className="button secondary small-button" disabled={busy} onClick={() => toggle(user)}>{user.active ? 'Nonaktifkan' : 'Aktifkan'}</button>}</td></tr>)}</tbody></table></div>
       </section>
       <form className="panel form-panel" onSubmit={submit}><div className="panel-heading"><div><h2>Buat akun</h2><p>Gunakan password yang berbeda untuk setiap pengguna.</p></div><ShieldCheck size={20} /></div>
         <TextField label="Username" value={username} onChange={(event) => setUsername(event.target.value)} minLength="3" maxLength="32" required autoComplete="off" />
         <TextField label="Password (minimal 10 karakter)" type="password" value={password} onChange={(event) => setPassword(event.target.value)} minLength="10" maxLength="200" required autoComplete="new-password" />
-        <SelectField label="Hak akses" value={role} onChange={(event) => setRole(event.target.value)} options={ [['cashier', 'Kasir'], ['admin', 'Admin']] } />
+        <SelectField label="Hak akses" value={role} onChange={(event) => setRole(event.target.value)} options={roleOptions} />
         <button className="button primary" disabled={busy}><Plus size={15} /> Buat akun</button>
       </form>
     </div>
@@ -1280,7 +1342,7 @@ function App() {
     const next = await window.rentalApi.getData(session.token)
     setUser(session)
     setData(next)
-    setPage(session.role === 'admin' ? 'Ringkasan' : 'Sewa Baru')
+    setPage(hasAdminAccess(session.role) ? 'Ringkasan' : 'Sewa Baru')
     setAuthState({ setupRequired: false })
     setAuthError('')
   }
@@ -1340,14 +1402,14 @@ function App() {
   }[updateStatus.state]
 
   const navigation = useMemo(() => {
-    const items = user?.role === 'admin'
+    const items = hasAdminAccess(user?.role)
       ? [
           ['Ringkasan', LayoutDashboard], ['Unit iPhone', Smartphone], ['Pelanggan', Users],
           ['Sewa Baru', Plus], ['Transaksi & Riwayat', ClipboardList], ['Pengembalian', ClipboardCheck],
           ['Kalender', CalendarDays], ['Riwayat & Laporan', BarChart3], ['Maintenance', Wrench],
           ['Pengguna & Aktivitas', ShieldCheck], ['Printer Thermal', Printer],
         ]
-      : [['Sewa Baru', Plus], ['Transaksi & Riwayat', ClipboardList], ['Pengembalian', ClipboardCheck], ['Kalender', CalendarDays]]
+      : [['Unit iPhone', Smartphone], ['Sewa Baru', Plus], ['Transaksi & Riwayat', ClipboardList], ['Pengembalian', ClipboardCheck], ['Kalender', CalendarDays]]
     return items
   }, [user?.role])
 
@@ -1357,17 +1419,17 @@ function App() {
   const selectRental = (rental) => setSelectedRental(rental)
   let content
   switch (page) {
-    case 'Unit iPhone': content = user.role === 'admin' ? <Devices data={data} execute={execute} token={user.token} busy={busy} /> : null; break
-    case 'Pelanggan': content = user.role === 'admin' ? <Customers data={data} execute={execute} token={user.token} notify={setNotice} busy={busy} /> : null; break
+    case 'Unit iPhone': content = <Devices data={data} execute={execute} token={user.token} busy={busy} />; break
+    case 'Pelanggan': content = hasAdminAccess(user.role) ? <Customers data={data} execute={execute} token={user.token} notify={setNotice} busy={busy} /> : null; break
     case 'Sewa Baru': content = <NewRental data={data} execute={execute} token={user.token} role={user.role} busy={busy} onSelectRental={selectRental} notify={setNotice} prefill={rentalDraft} onComplete={() => setRentalDraft(null)} />; break
     case 'Transaksi & Riwayat': content = <Rentals data={data} execute={execute} token={user.token} role={user.role} busy={busy} onSelectRental={selectRental} />; break
     case 'Pengembalian': content = <Returns data={data} execute={execute} token={user.token} notify={setNotice} busy={busy} />; break
     case 'Kalender': content = <><Reservations data={data} execute={execute} token={user.token} busy={busy} onConvert={(reservation) => { setRentalDraft(reservation); setPage('Sewa Baru') }} /><Calendar data={data} onSelectRental={selectRental} /></>; break
-    case 'Riwayat & Laporan': content = user.role === 'admin' ? <Reports data={data} execute={execute} token={user.token} role={user.role} /> : null; break
-    case 'Maintenance': content = user.role === 'admin' ? <Maintenance data={data} execute={execute} token={user.token} busy={busy} /> : null; break
-    case 'Pengguna & Aktivitas': content = user.role === 'admin' ? <UsersPage data={data} execute={execute} token={user.token} currentUser={user} busy={busy} /> : null; break
-    case 'Printer Thermal': content = user.role === 'admin' ? <PrinterSettings token={user.token} execute={execute} busy={busy} /> : null; break
-    default: content = user.role === 'admin'
+    case 'Riwayat & Laporan': content = hasAdminAccess(user.role) ? <Reports data={data} execute={execute} token={user.token} role={user.role} /> : null; break
+    case 'Maintenance': content = hasAdminAccess(user.role) ? <Maintenance data={data} execute={execute} token={user.token} busy={busy} /> : null; break
+    case 'Pengguna & Aktivitas': content = hasAdminAccess(user.role) ? <UsersPage data={data} execute={execute} token={user.token} currentUser={user} busy={busy} /> : null; break
+    case 'Printer Thermal': content = hasAdminAccess(user.role) ? <PrinterSettings token={user.token} execute={execute} busy={busy} /> : null; break
+    default: content = hasAdminAccess(user.role)
       ? <Dashboard data={data} onPage={setPage} onSelectRental={selectRental} />
       : <NewRental data={data} execute={execute} token={user.token} role={user.role} busy={busy} onSelectRental={selectRental} notify={setNotice} prefill={rentalDraft} onComplete={() => setRentalDraft(null)} />
   }
@@ -1376,7 +1438,7 @@ function App() {
     <aside className="sidebar">
       <div className="brand-lockup sidebar-brand"><span className="brand-icon"><Smartphone size={21} /></span><span><b>Aumi Sewa iPhone</b><small>IPHONE RENTAL</small></span></div>
       <div className="nav-caption">MENU UTAMA</div><nav>{navigation.map(([name, Icon]) => <button key={name} className={`nav-item ${page === name ? 'active' : ''}`} onClick={() => setPage(name)}><Icon size={17} /><span>{name}</span>{page === name && <i />}</button>)}</nav>
-      <div className="sidebar-bottom"><div className="security-card"><ShieldCheck size={17} /><b>Data tersimpan lokal</b><span>SQLite · {user.role === 'admin' ? 'Administrator' : 'Kasir'}</span></div><button className="user-card" onClick={logout}><span className="avatar">{user.username.slice(0, 1).toUpperCase()}</span><span className="user-caption"><b>{user.username}</b><small>{user.role === 'admin' ? 'Administrator' : 'Kasir'}</small></span><LogOut size={16} /></button></div>
+      <div className="sidebar-bottom"><div className="security-card"><ShieldCheck size={17} /><b>Data tersimpan lokal</b><span>SQLite · {roleLabel(user.role)}</span></div><button className="user-card" onClick={logout}><span className="avatar">{user.username.slice(0, 1).toUpperCase()}</span><span className="user-caption"><b>{user.username}</b><small>{roleLabel(user.role)}</small></span><LogOut size={16} /></button></div>
     </aside>
     <main className="main-area"><header className="topbar"><div className="breadcrumb">Aumi Sewa iPhone <span>/</span> <b>{page}</b></div><div className="topbar-right"><span className="status-dot" /> Tersimpan otomatis
       {updateStatus.state !== 'unavailable' && <div className="update-controls"><span>{updateText}</span>{updateStatus.state === 'downloaded'

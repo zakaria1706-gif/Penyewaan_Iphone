@@ -7,6 +7,8 @@ const { autoUpdater } = require('electron-updater')
 const { createReportWorkbook } = require('../shared/report-workbook.cjs')
 const { migrateHourlyRentalSchema } = require('../shared/hourly-schema-migration.cjs')
 const { migrateProductFeatures } = require('../shared/product-feature-migration.cjs')
+const { migrateUserRoles } = require('../shared/user-role-migration.cjs')
+const { effectiveRole, hasRole } = require('../shared/user-role-policy.cjs')
 const { passwordMaterial, resetAdminCredentials, validateNewPassword } = require('../shared/admin-password-recovery.cjs')
 const { SerialPort } = require('serialport')
 const { createThermalReceipt } = require('../shared/thermal-receipt.cjs')
@@ -50,6 +52,7 @@ const schema = `
     password_hash TEXT NOT NULL,
     password_salt TEXT NOT NULL,
     role TEXT NOT NULL CHECK (role IN ('admin', 'cashier')),
+    is_super_admin INTEGER NOT NULL DEFAULT 0 CHECK (is_super_admin IN (0, 1)),
     active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
     created_at TEXT NOT NULL
   );
@@ -296,6 +299,7 @@ async function initializeDatabase() {
   database.run(schema)
   migrateHourlyRentalSchema(database)
   migrateProductFeatures(database)
+  migrateUserRoles(database)
   await persistDatabase()
   rentalDomain = await import('../shared/rental-domain.js')
 }
@@ -329,11 +333,13 @@ function validateMethod(method) {
 
 function requireSession(event, token, roles = ['admin', 'cashier']) {
   const session = userSessions.get(token)
-  if (!session || session.webContentsId !== event.sender.id || !roles.includes(session.role)) {
+  const authorized = session && hasRole(session.role, roles)
+  if (!session || session.webContentsId !== event.sender.id || !authorized) {
     throw new Error('Sesi tidak valid atau Anda tidak memiliki izin untuk tindakan ini.')
   }
-  const account = one('SELECT active, role FROM users WHERE id = ?', [session.userId])
-  if (!account || !account.active || account.role !== session.role) {
+  const account = one('SELECT active, role, is_super_admin FROM users WHERE id = ?', [session.userId])
+  const currentRole = account && effectiveRole(account)
+  if (!account || !account.active || currentRole !== session.role) {
     userSessions.delete(token)
     throw new Error('Akun tidak aktif atau sesi telah dicabut. Silakan masuk kembali.')
   }
@@ -379,13 +385,14 @@ async function validateAttachment(name, label) {
 
 function createSession(event, user) {
   const token = crypto.randomUUID()
+  const role = effectiveRole(user)
   userSessions.set(token, {
     webContentsId: event.sender.id,
     userId: user.id,
     username: user.username,
-    role: user.role,
+    role,
   })
-  return { token, username: user.username, role: user.role }
+  return { token, username: user.username, role }
 }
 
 function checkLoginThrottle(username) {
@@ -455,7 +462,7 @@ function readData(event, token) {
        FROM rental_items i JOIN devices d ON d.id = i.device_id WHERE i.rental_id = ?`,
       [rental.id],
     )
-    const customer = session.role === 'admin'
+    const customer = session.role !== 'cashier'
       ? one('SELECT id, full_name, phone, identity_number FROM customers WHERE id = ?', [rental.customer_id])
       : one('SELECT id, full_name, phone FROM customers WHERE id = ?', [rental.customer_id])
     const { deposit_amount, deposit_paid, ...visibleRental } = rental
@@ -501,11 +508,12 @@ function readData(event, token) {
   }
   const response = {
     devices,
-    customers: session.role === 'admin'
+    customers: session.role !== 'cashier'
       ? all('SELECT * FROM customers WHERE status != ? ORDER BY full_name', ['archived'])
       : all('SELECT id, full_name, phone, status FROM customers WHERE status != ? ORDER BY full_name', ['archived']),
+    customerLookup: all('SELECT id, full_name, identity_number, phone, status FROM customers ORDER BY full_name'),
     rentals,
-    payments: session.role === 'admin'
+    payments: session.role !== 'cashier'
       ? all("SELECT * FROM payments WHERE kind NOT IN ('deposit', 'deposit_refund') ORDER BY paid_at DESC")
       : [],
     returns: all(
@@ -519,8 +527,10 @@ function readData(event, token) {
       `SELECT m.*, d.model, d.imei FROM maintenance m JOIN devices d ON d.id = m.device_id ORDER BY m.started_at DESC`,
     ),
   }
-  if (session.role === 'admin') {
-    response.users = all('SELECT id, username, role, active, created_at FROM users ORDER BY username')
+  if (session.role !== 'cashier') {
+    response.users = all(
+      "SELECT id, username, CASE WHEN is_super_admin = 1 THEN 'super_admin' ELSE role END AS role, active, created_at FROM users ORDER BY username",
+    )
     response.activityLogs = all(
       `SELECT l.*, u.username FROM activity_logs l LEFT JOIN users u ON u.id = l.user_id
        ORDER BY l.created_at DESC LIMIT 100`,
@@ -537,10 +547,10 @@ async function setupAdmin(event, { username, password }) {
   const user = await transaction(() => {
     if (one('SELECT id FROM users LIMIT 1')) throw new Error('Akun admin sudah pernah dibuat.')
     run(
-      'INSERT INTO users (username, password_hash, password_salt, role, created_at) VALUES (?, ?, ?, ?, ?)',
-      [normalizedUsername, hash, salt, 'admin', new Date().toISOString()],
+      'INSERT INTO users (username, password_hash, password_salt, role, is_super_admin, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+      [normalizedUsername, hash, salt, 'admin', 1, new Date().toISOString()],
     )
-    const created = one('SELECT id, username, role FROM users WHERE id = last_insert_rowid()')
+    const created = one('SELECT id, username, role, is_super_admin FROM users WHERE id = last_insert_rowid()')
     logActivity({ userId: created.id }, 'Membuat akun awal', 'user', created.id)
     return created
   })
@@ -585,7 +595,7 @@ async function login(event, { username, password }) {
 }
 
 async function saveDevice(event, { token, device }) {
-  const session = requireSession(event, token, ['admin'])
+  const session = requireSession(event, token)
   const values = {
     model: text(device.model, 'Model', { required: true, max: 80 }),
     capacity: integer(device.capacity_gb, 'Kapasitas', { min: 1, max: 2048 }),
@@ -636,7 +646,7 @@ async function saveDevice(event, { token, device }) {
 }
 
 async function archiveDevice(event, { token, id }) {
-  const session = requireSession(event, token, ['admin'])
+  const session = requireSession(event, token)
   const deviceId = integer(id, 'ID unit', { min: 1 })
   await transaction(() => {
     if (!one('SELECT id FROM devices WHERE id = ? AND archived = 0', [deviceId])) throw new Error('Unit tidak ditemukan.')
@@ -677,6 +687,29 @@ async function saveCustomer(event, { token, customer }) {
       )
     }
     logActivity(session, id ? 'Mengubah pelanggan' : 'Menambahkan pelanggan', 'customer', id || insertId())
+  })
+}
+
+async function createRentalCustomer(event, { token, customer }) {
+  const session = requireSession(event, token)
+  const fullName = text(customer.full_name, 'Nama lengkap', { required: true, max: 120 })
+  const identity = text(customer.identity_number, 'NIK', { required: true, max: 16 })
+  if (!/^\d{16}$/.test(identity)) throw new Error('NIK harus terdiri dari 16 angka.')
+  const phone = text(customer.phone, 'Nomor telepon', { required: true, max: 40 })
+  const address = text(customer.address || '', 'Alamat', { max: 500 })
+  const emergency = text(customer.emergency_contact || '', 'Kontak darurat', { max: 120 })
+  return transaction(() => {
+    if (all('SELECT identity_number FROM customers').some((item) => item.identity_number.replace(/\D/g, '') === identity)) {
+      throw new Error('NIK sudah terdaftar. Cari dan pilih pelanggan yang sudah ada.')
+    }
+    run(
+      `INSERT INTO customers (full_name,identity_number,phone,address,emergency_contact,status,created_at)
+       VALUES (?,?,?,?,?,'active',?)`,
+      [fullName, identity, phone, address, emergency, new Date().toISOString()],
+    )
+    const customerId = insertId()
+    logActivity(session, 'Menambahkan pelanggan melalui transaksi sewa', 'customer', customerId)
+    return one('SELECT id, full_name, identity_number, phone, status FROM customers WHERE id = ?', [customerId])
   })
 }
 
@@ -1128,10 +1161,16 @@ async function createUser(event, { token, username, password, role }) {
   const normalizedUsername = text(username, 'Username', { required: true, max: 32 })
   if (!/^[a-zA-Z0-9._-]{3,32}$/.test(normalizedUsername)) throw new Error('Username harus 3–32 karakter: huruf, angka, titik, garis bawah, atau tanda hubung.')
   validateNewPassword(password)
-  if (!['admin', 'cashier'].includes(role)) throw new Error('Role akun tidak valid.')
+  if (!['admin', 'cashier', 'super_admin'].includes(role)) throw new Error('Role akun tidak valid.')
+  if (role === 'super_admin' && session.role !== 'super_admin') throw new Error('Hanya super admin yang dapat membuat akun super admin.')
   const { salt, hash } = passwordMaterial(password)
+  const databaseRole = role === 'super_admin' ? 'admin' : role
+  const isSuperAdmin = role === 'super_admin' ? 1 : 0
   await transaction(() => {
-    run('INSERT INTO users (username,password_hash,password_salt,role,created_at) VALUES (?,?,?,?,?)', [normalizedUsername, hash, salt, role, new Date().toISOString()])
+    run(
+      'INSERT INTO users (username,password_hash,password_salt,role,is_super_admin,created_at) VALUES (?,?,?,?,?,?)',
+      [normalizedUsername, hash, salt, databaseRole, isSuperAdmin, new Date().toISOString()],
+    )
     logActivity(session, 'Membuat akun pengguna', 'user', insertId(), `${normalizedUsername} (${role})`)
   })
 }
@@ -1142,11 +1181,13 @@ async function setUserActive(event, { token, id, active }) {
   if (typeof active !== 'boolean') throw new Error('Status akun tidak valid.')
   if (userId === session.userId && !active) throw new Error('Akun yang sedang digunakan tidak dapat dinonaktifkan.')
   await transaction(() => {
-    const user = one('SELECT id, username FROM users WHERE id = ?', [userId])
+    const user = one('SELECT id, username, is_super_admin FROM users WHERE id = ?', [userId])
     if (!user) throw new Error('Pengguna tidak ditemukan.')
-    const role = one('SELECT role FROM users WHERE id = ?', [userId]).role
-    if (!active && role === 'admin' && one("SELECT COUNT(*) AS count FROM users WHERE role = 'admin' AND active = 1").count <= 1) {
-      throw new Error('Setidaknya satu akun admin aktif harus dipertahankan.')
+    if (user.is_super_admin && session.role !== 'super_admin') {
+      throw new Error('Hanya super admin yang dapat mengubah status akun super admin.')
+    }
+    if (!active && user.is_super_admin && one('SELECT COUNT(*) AS count FROM users WHERE is_super_admin = 1 AND active = 1').count <= 1) {
+      throw new Error('Setidaknya satu akun super admin aktif harus dipertahankan.')
     }
     run('UPDATE users SET active = ? WHERE id = ?', [active ? 1 : 0, userId])
     logActivity(session, active ? 'Mengaktifkan akun' : 'Menonaktifkan akun', 'user', userId, user.username)
@@ -1428,6 +1469,7 @@ function registerIpc() {
   ipcMain.handle('device:save', saveDevice)
   ipcMain.handle('device:archive', archiveDevice)
   ipcMain.handle('customer:save', saveCustomer)
+  ipcMain.handle('customer:create-for-rental', createRentalCustomer)
   ipcMain.handle('customer:archive', archiveCustomer)
   ipcMain.handle('rental:create', createRental)
   ipcMain.handle('rental:update', updateRental)

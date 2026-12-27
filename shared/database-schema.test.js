@@ -26,6 +26,7 @@ test('SQLite schema creates all rental tables and enforces unique device IMEIs',
     const rentalColumns = database.exec('PRAGMA table_info(rentals)')[0].values.map((column) => column[1])
     const reservationColumns = database.exec('PRAGMA table_info(reservations)')[0].values.map((column) => column[1])
     const extensionColumns = database.exec('PRAGMA table_info(rental_extensions)')[0].values.map((column) => column[1])
+    const userColumns = database.exec('PRAGMA table_info(users)')[0].values.map((column) => column[1])
     assert.ok(deviceColumns.includes('rate_hour'))
     assert.ok(deviceColumns.includes('rate_six_hour'))
     assert.ok(deviceColumns.includes('rate_twelve_hour'))
@@ -37,6 +38,7 @@ test('SQLite schema creates all rental tables and enforces unique device IMEIs',
     assert.ok(reservationColumns.includes('schedule_mode'))
     assert.ok(extensionColumns.includes('added_minutes'))
     assert.ok(extensionColumns.includes('paid_amount'))
+    assert.ok(userColumns.includes('is_super_admin'))
     const tables = database.exec("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")[0].values.flat()
     assert.deepEqual(tables, ['activity_logs', 'app_settings', 'customers', 'devices', 'maintenance', 'payments', 'rental_extensions', 'rental_items', 'rentals', 'reservations', 'returns', 'users'])
     database.run(

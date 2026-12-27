@@ -57,7 +57,7 @@ export function validateLocalDateTime(value) {
 export function canUseRentalStartTime(startAt, now, role) {
   dateTimeValue(startAt)
   dateTimeValue(now)
-  return role === 'admin' || startAt >= now
+  return role === 'admin' || role === 'super_admin' || startAt >= now
 }
 
 export function calculateRentalMinutes(startAt, dueAt) {

@@ -7,7 +7,7 @@ Aumi Sewa iPhone adalah aplikasi desktop penyewaan iPhone berbasis Electron dan 
 1. Pasang Node.js LTS (Node 20.19 atau lebih baru).
 2. Dari folder proyek, jalankan `npm install`.
 3. Jalankan `npm run dev` untuk membuka aplikasi desktop.
-4. Pada pembukaan pertama, buat username dan password admin. Tidak ada akun/password bawaan.
+4. Pada pembukaan pertama, buat username dan password super admin. Tidak ada akun/password bawaan.
 
 Jika baru memasang Node.js, tutup dan buka kembali VS Code agar PATH terbaru terbaca. Terminal workspace memakai Command Prompt agar `npm.cmd` berjalan tanpa bergantung pada skrip PowerShell; pengaturan execution policy Windows tidak diubah.
 
@@ -42,19 +42,19 @@ Konfigurasi debug menjalankan Vite dan Electron, lalu menghubungkan debugger ke 
 
 ## Fitur
 
-- Inventaris unit per IMEI: pindai barcode melalui webcam atau input IMEI manual, isi otomatis nilai IMEI yang lolos pemeriksaan digit, dan cegah IMEI ganda; model, kapasitas, warna, nomor seri, kondisi, kesehatan baterai, tarif, aksesori, dan status tercatat per unit.
+- Inventaris unit per IMEI: pindai barcode melalui webcam atau input IMEI manual, isi otomatis nilai IMEI yang lolos pemeriksaan digit, dan cegah IMEI ganda; model, kapasitas, warna, nomor seri, kondisi, kesehatan baterai, tarif, aksesori, dan status tercatat per unit. Kasir juga dapat menambah, mengubah, dan mengarsipkan unit.
 - Data pelanggan: identitas, kontak darurat, alamat, dokumen identitas, status, dan riwayat sewa.
-- Transaksi sewa dengan paket 1, 6, 12, atau 24 jam maupun beberapa hari, diskon nominal rupiah, pilihan pembayaran awal lunas/sebagian, metode pembayaran tunai/transfer/QRIS/kartu, invoice, dan bukti serah terima. Sewa aktif dapat diperpanjang 6 jam, 12 jam, atau beberapa hari; jadwal diperiksa agar tidak bentrok. Admin dapat mengedit transaksi aktif tanpa mengubah riwayat pembayaran.
+- Transaksi sewa dengan paket 1, 6, 12, atau 24 jam maupun beberapa hari, diskon nominal rupiah, pilihan pembayaran awal lunas/sebagian, metode pembayaran tunai/transfer/QRIS/kartu, invoice, dan bukti serah terima. Masukkan NIK pada form sewa untuk memilih pelanggan yang terdaftar atau membuka form data diri pelanggan baru. Admin dan kasir dapat mendaftarkan pelanggan baru dari alur tersebut. Sewa aktif dapat diperpanjang 6 jam, 12 jam, atau beberapa hari; jadwal diperiksa agar tidak bentrok. Admin dan super admin dapat mengedit transaksi aktif tanpa mengubah riwayat pembayaran.
 - Pengaturan printer thermal Windows atau Bluetooth langsung untuk kertas 58 atau 80 mm. Bluetooth langsung mengirim ESC/POS melalui port COM keluar dengan kecepatan serial yang dapat dipilih (printer Bluetooth Classic harus dipasangkan di Windows); nota mencantumkan tanggal dan pukul pengembalian.
 - Pengembalian unit: pemeriksaan IMEI/aksesori, kondisi, foto, denda, biaya kerusakan, dan status unit. Informasi deposit pada data historis tetap tersimpan di database, tetapi tidak ditampilkan atau ditawarkan untuk transaksi baru.
 - Reservasi paket 1, 6, 12, atau 24 jam dengan pemeriksaan bentrok, kalender bulanan, dashboard jatuh tempo/terlambat, laporan Excel (.xlsx) dan PDF, serta backup database.
-- Akun admin/kasir, password scrypt-hash, pembatasan percobaan login, hak akses, dan catatan aktivitas.
+- Akun super admin/admin/kasir, password scrypt-hash, pembatasan percobaan login, hak akses, dan catatan aktivitas. Semua akun admin yang sudah ada dipromosikan menjadi super admin saat pembaruan pertama; akun pertama pada instalasi baru juga menjadi super admin. Super admin memiliki akses penuh dan mengelola akun super admin.
 - Tema gelap kontras lembut, tampilan yang menyesuaikan ukuran layar, dan ukuran jendela awal yang mengikuti area layar komputer.
 
 ## Aturan perhitungan
 
 - Durasi paket jam transaksi baru harus tepat sama dengan paket yang dipilih: 1, 6, 12, atau 24 jam. Sewa beberapa hari memakai tarif harian dikalikan jumlah hari.
-- Admin boleh mencatat waktu mulai sewa sebelum waktu sekarang; akun kasir hanya dapat memilih waktu sekarang atau setelahnya.
+- Admin dan super admin boleh mencatat waktu mulai sewa sebelum waktu sekarang; akun kasir hanya dapat memilih waktu sekarang atau setelahnya.
 - Potongan harga nominal tidak boleh melebihi subtotal sewa. Transaksi baru wajib mencatat pembayaran awal: lunas atau jumlah sebagian yang positif; sisa pembayaran tetap dicatat saat pelunasan.
 - Perpanjangan dikenakan tarif paket 6 jam/12 jam atau tarif harian dikalikan jumlah hari, menggunakan tarif yang tersimpan pada transaksi. Pembayaran perpanjangan dicatat sekali bila diterima; sisa biayanya masuk ke transaksi yang sama.
 - Denda sewa waktu memakai tarif harian yang diprorata per menit keterlambatan.
