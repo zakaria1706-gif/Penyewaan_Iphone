@@ -42,22 +42,22 @@ Konfigurasi debug menjalankan Vite dan Electron, lalu menghubungkan debugger ke 
 
 ## Fitur
 
-- Inventaris unit per IMEI: pindai barcode melalui webcam atau input IMEI manual, isi otomatis nilai IMEI yang lolos pemeriksaan digit, dan cegah IMEI ganda; model, kapasitas, warna, nomor seri, kondisi, kesehatan baterai, tarif, deposit, aksesori, dan status tercatat per unit.
+- Inventaris unit per IMEI: pindai barcode melalui webcam atau input IMEI manual, isi otomatis nilai IMEI yang lolos pemeriksaan digit, dan cegah IMEI ganda; model, kapasitas, warna, nomor seri, kondisi, kesehatan baterai, tarif, aksesori, dan status tercatat per unit.
 - Data pelanggan: identitas, kontak darurat, alamat, dokumen identitas, status, dan riwayat sewa.
-- Transaksi sewa dengan paket tetap 1, 6, 12, atau 24 jam, diskon nominal rupiah, DP/pelunasan, deposit, metode pembayaran tunai/transfer/QRIS/kartu, invoice, dan bukti serah terima. Admin dapat mengedit transaksi aktif; riwayat pembayaran tetap dipertahankan dan unit/jadwal diperiksa agar tidak bentrok.
+- Transaksi sewa dengan paket 1, 6, 12, atau 24 jam maupun beberapa hari, diskon nominal rupiah, pilihan pembayaran awal lunas/sebagian, metode pembayaran tunai/transfer/QRIS/kartu, invoice, dan bukti serah terima. Sewa aktif dapat diperpanjang 6 jam, 12 jam, atau beberapa hari; jadwal diperiksa agar tidak bentrok. Admin dapat mengedit transaksi aktif tanpa mengubah riwayat pembayaran.
 - Pengaturan printer thermal Windows atau Bluetooth langsung untuk kertas 58 atau 80 mm. Bluetooth langsung mengirim ESC/POS melalui port COM keluar dengan kecepatan serial yang dapat dipilih (printer Bluetooth Classic harus dipasangkan di Windows); nota mencantumkan tanggal dan pukul pengembalian.
-- Pengembalian unit: pemeriksaan IMEI/aksesori, kondisi, foto, denda, biaya kerusakan, potongan/refund deposit, dan status unit.
+- Pengembalian unit: pemeriksaan IMEI/aksesori, kondisi, foto, denda, biaya kerusakan, dan status unit. Informasi deposit pada data historis tetap tersimpan di database, tetapi tidak ditampilkan atau ditawarkan untuk transaksi baru.
 - Reservasi paket 1, 6, 12, atau 24 jam dengan pemeriksaan bentrok, kalender bulanan, dashboard jatuh tempo/terlambat, laporan Excel (.xlsx) dan PDF, serta backup database.
 - Akun admin/kasir, password scrypt-hash, pembatasan percobaan login, hak akses, dan catatan aktivitas.
 - Tema gelap kontras lembut, tampilan yang menyesuaikan ukuran layar, dan ukuran jendela awal yang mengikuti area layar komputer.
 
 ## Aturan perhitungan
 
-- Durasi transaksi baru harus tepat sama dengan paket yang dipilih: 1, 6, 12, atau 24 jam.
+- Durasi paket jam transaksi baru harus tepat sama dengan paket yang dipilih: 1, 6, 12, atau 24 jam. Sewa beberapa hari memakai tarif harian dikalikan jumlah hari.
 - Admin boleh mencatat waktu mulai sewa sebelum waktu sekarang; akun kasir hanya dapat memilih waktu sekarang atau setelahnya.
-- Potongan harga nominal tidak boleh melebihi subtotal sewa; DP dihitung setelah potongan, sedangkan deposit dicatat terpisah.
+- Potongan harga nominal tidak boleh melebihi subtotal sewa. Transaksi baru wajib mencatat pembayaran awal: lunas atau jumlah sebagian yang positif; sisa pembayaran tetap dicatat saat pelunasan.
+- Perpanjangan dikenakan tarif paket 6 jam/12 jam atau tarif harian dikalikan jumlah hari, menggunakan tarif yang tersimpan pada transaksi. Pembayaran perpanjangan dicatat sekali bila diterima; sisa biayanya masuk ke transaksi yang sama.
 - Denda sewa waktu memakai tarif harian yang diprorata per menit keterlambatan.
-- Deposit digunakan terlebih dahulu untuk menutup denda/biaya kerusakan. Sisa deposit dikembalikan; kekurangan biaya tetap tercatat sebagai tagihan.
 - Unit hanya dapat disewa/reservasi bila tidak memiliki jadwal yang tumpang tindih. Tanggal yang sama dihitung bentrok.
 
 ## Penyimpanan dan keamanan

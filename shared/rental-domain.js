@@ -84,6 +84,17 @@ export function calculateDiscountedRentalPrice(subtotal, discountAmount) {
   return subtotal - discountAmount
 }
 
+export function calculateInitialPayment(total, mode, amount = 0) {
+  if (!Number.isSafeInteger(total) || total < 1) {
+    throw new RangeError('Rental total must be a positive safe integer.')
+  }
+  if (mode === 'full') return total
+  if (mode === 'partial' && total > 1 && Number.isSafeInteger(amount) && amount > 0 && amount < total) {
+    return amount
+  }
+  throw new RangeError('A partial initial payment must be positive and less than the rental total.')
+}
+
 export function minutesLate(dueAt, returnedAt) {
   return Math.max(0, Math.floor((dateTimeValue(returnedAt) - dateTimeValue(dueAt)) / (60 * 1000)))
 }
@@ -104,6 +115,29 @@ export function calculateSixHourRentalPrice(minutes, sixHourRate) {
   const total = (minutes / 360) * sixHourRate
   if (!Number.isSafeInteger(total)) throw new RangeError('Rental price exceeds the supported amount.')
   return total
+}
+
+export function calculateRentalExtension(period, units, rates) {
+  if (period === 'six_hour') {
+    if (units !== 1 || !Number.isSafeInteger(rates.rateSixHour) || rates.rateSixHour <= 0) {
+      throw new RangeError('A positive six-hour rate is required for this extension.')
+    }
+    return { addedMinutes: 360, amount: rates.rateSixHour }
+  }
+  if (period === 'twelve_hour') {
+    if (units !== 1 || !Number.isSafeInteger(rates.rateTwelveHour) || rates.rateTwelveHour <= 0) {
+      throw new RangeError('A positive twelve-hour rate is required for this extension.')
+    }
+    return { addedMinutes: 720, amount: rates.rateTwelveHour }
+  }
+  if (period === 'day') {
+    if (!Number.isSafeInteger(units) || units < 1 || units > 3650
+      || !Number.isSafeInteger(rates.rateDay) || rates.rateDay <= 0) {
+      throw new RangeError('A positive daily rate and a valid number of days are required for this extension.')
+    }
+    return { addedMinutes: units * 1440, amount: calculateRentalPrice(units, 'day', rates.rateDay) }
+  }
+  throw new TypeError('Unsupported rental extension period.')
 }
 
 export function daysLate(dueDate, returnedDate) {

@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld('rentalApi', {
   archiveCustomer: (payload) => ipcRenderer.invoke('customer:archive', payload),
   createRental: (payload) => ipcRenderer.invoke('rental:create', payload),
   updateRental: (payload) => ipcRenderer.invoke('rental:update', payload),
+  extendRental: (payload) => ipcRenderer.invoke('rental:extend', payload),
   addPayment: (payload) => ipcRenderer.invoke('rental:payment', payload),
   processReturn: (payload) => ipcRenderer.invoke('rental:return', payload),
   createReservation: (payload) => ipcRenderer.invoke('reservation:create', payload),

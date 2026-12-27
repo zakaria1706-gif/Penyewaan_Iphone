@@ -28,7 +28,7 @@ function wrap(value, width) {
   return lines
 }
 
-function createThermalReceipt({ rental, customer, device, payments, returnRecord, paperWidth }) {
+function createThermalReceipt({ rental, customer, device, payments, extensions = [], returnRecord, paperWidth }) {
   const width = paperWidth === 80 ? 48 : 32
   const lines = []
   const add = (value = '') => lines.push(...wrap(value, width))
@@ -49,13 +49,12 @@ function createThermalReceipt({ rental, customer, device, payments, returnRecord
     six_hour: '6 jam',
     twelve_hour: '12 jam',
     twenty_four_hour: '24 jam',
+    multi_day: 'Beberapa hari',
   }
   const paymentKinds = {
     rent: 'Sewa',
-    deposit: 'Deposit',
     late_fee: 'Denda',
     damage_fee: 'Kerusakan',
-    deposit_refund: 'Pengembalian deposit',
   }
   const paymentMethods = { cash: 'Tunai', transfer: 'Transfer', qris: 'QRIS', card: 'Kartu' }
   const conditions = { good: 'Baik', minor_damage: 'Lecet ringan', damaged: 'Rusak', lost: 'Hilang' }
@@ -77,17 +76,27 @@ function createThermalReceipt({ rental, customer, device, payments, returnRecord
   pair('Subtotal sewa', money(rental.subtotal ?? rental.rent_total))
   pair('Potongan', money(rental.discount_amount))
   pair('TOTAL SEWA', money(rental.rent_total))
-  pair('DP / dibayar', money(rental.paidRent ?? rental.down_payment))
+  pair('Telah dibayar', money(rental.paidRent ?? rental.down_payment))
   pair('Sisa sewa', money(rental.balance))
-  pair('Deposit diterima', `${money(rental.paidDeposit)} / ${money(rental.deposit_amount)}`)
+  const visiblePayments = payments.filter((payment) => !['deposit', 'deposit_refund'].includes(payment.kind))
+  if (extensions.length) {
+    add(divider)
+    add('RIWAYAT PERPANJANGAN')
+    for (const extension of extensions) {
+      const duration = extension.added_minutes % 1440 === 0
+        ? `${extension.added_minutes / 1440} hari`
+        : `${extension.added_minutes / 60} jam`
+      pair('Tambahan', `${duration} - ${money(extension.amount)}; dibayar ${money(extension.paid_amount)}`)
+    }
+  }
   if (rental.agreement_notes) {
     add(divider)
     pair('Catatan', rental.agreement_notes)
   }
-  if (payments.length) {
+  if (visiblePayments.length) {
     add(divider)
     add('RIWAYAT PEMBAYARAN')
-    for (const payment of payments) {
+    for (const payment of visiblePayments) {
       pair(localDateTime(payment.paid_at), `${paymentKinds[payment.kind] || payment.kind} · ${paymentMethods[payment.method] || payment.method} ${money(payment.amount)}`)
     }
   }
@@ -98,7 +107,6 @@ function createThermalReceipt({ rental, customer, device, payments, returnRecord
     pair('Kondisi', conditions[returnRecord.condition] || returnRecord.condition)
     pair('Denda', money(returnRecord.late_fee))
     pair('Kerusakan', money(returnRecord.damage_fee))
-    pair('Deposit kembali', money(returnRecord.deposit_refund))
   }
   add('')
   lines.push('Terima kasih'.padStart(Math.floor((width + 12) / 2)))

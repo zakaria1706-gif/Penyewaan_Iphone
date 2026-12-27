@@ -134,6 +134,18 @@ const schema = `
     accessories_snapshot TEXT NOT NULL DEFAULT '',
     UNIQUE (rental_id, device_id)
   );
+  CREATE TABLE IF NOT EXISTS rental_extensions (
+    id INTEGER PRIMARY KEY,
+    rental_id INTEGER NOT NULL REFERENCES rentals(id),
+    extension_period TEXT NOT NULL CHECK (extension_period IN ('six_hour', 'twelve_hour', 'day')),
+    added_minutes INTEGER NOT NULL CHECK (added_minutes > 0),
+    amount INTEGER NOT NULL CHECK (amount > 0),
+    paid_amount INTEGER NOT NULL CHECK (paid_amount >= 0 AND paid_amount <= amount),
+    previous_due_at TEXT NOT NULL,
+    new_due_at TEXT NOT NULL,
+    created_by INTEGER NOT NULL REFERENCES users(id),
+    created_at TEXT NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS payments (
     id INTEGER PRIMARY KEY,
     rental_id INTEGER NOT NULL REFERENCES rentals(id),
@@ -204,6 +216,7 @@ const schema = `
   CREATE INDEX IF NOT EXISTS idx_rentals_dates ON rentals(start_date, due_date, status);
   CREATE INDEX IF NOT EXISTS idx_reservations_device_dates ON reservations(device_id, start_date, end_date, status);
   CREATE INDEX IF NOT EXISTS idx_payments_rental ON payments(rental_id, kind);
+  CREATE INDEX IF NOT EXISTS idx_rental_extensions_rental ON rental_extensions(rental_id, created_at);
   PRAGMA user_version = 4;
 `
 
@@ -426,7 +439,12 @@ function readData(event, token) {
   const session = requireSession(event, token)
   const today = todayKey()
   const now = currentDateTimeKey()
-  const devices = all('SELECT * FROM devices WHERE archived = 0 ORDER BY model, capacity_gb, color, imei')
+  const devices = all(
+    `SELECT id, model, capacity_gb, color, imei, serial_number, condition, battery_health,
+     rate_day, rate_week, rate_month, rate_hour, rate_six_hour, rate_twelve_hour,
+     accessories, base_status, notes, archived, created_at
+     FROM devices WHERE archived = 0 ORDER BY model, capacity_gb, color, imei`,
+  )
   const rentals = all('SELECT * FROM rentals ORDER BY created_at DESC').map((rental) => {
     const items = all(
       `SELECT i.*, i.model_snapshot AS model, i.imei_snapshot AS imei,
@@ -440,8 +458,9 @@ function readData(event, token) {
     const customer = session.role === 'admin'
       ? one('SELECT id, full_name, phone, identity_number FROM customers WHERE id = ?', [rental.customer_id])
       : one('SELECT id, full_name, phone FROM customers WHERE id = ?', [rental.customer_id])
+    const { deposit_amount, deposit_paid, ...visibleRental } = rental
     return {
-      ...rental,
+      ...visibleRental,
       customer,
       items,
       overdue: rental.status === 'active' && (rental.schedule_mode === 'time' ? rental.due_at < now : rental.due_date < today),
@@ -486,10 +505,15 @@ function readData(event, token) {
       ? all('SELECT * FROM customers WHERE status != ? ORDER BY full_name', ['archived'])
       : all('SELECT id, full_name, phone, status FROM customers WHERE status != ? ORDER BY full_name', ['archived']),
     rentals,
-    payments: session.role === 'admin' ? all('SELECT * FROM payments ORDER BY paid_at DESC') : [],
-    returns: session.role === 'admin'
-      ? all('SELECT * FROM returns ORDER BY returned_at DESC')
-        : all('SELECT id, rental_id, returned_at, condition, late_fee, damage_fee, deposit_deduction, deposit_refund, extra_paid, outstanding_fee, device_status FROM returns ORDER BY returned_at DESC'),
+    payments: session.role === 'admin'
+      ? all("SELECT * FROM payments WHERE kind NOT IN ('deposit', 'deposit_refund') ORDER BY paid_at DESC")
+      : [],
+    returns: all(
+      `SELECT id, rental_id, returned_at, condition, late_fee, damage_fee, deposit_deduction,
+       extra_paid, outstanding_fee, device_status, photo_name, photo_label, notes
+       FROM returns ORDER BY returned_at DESC`,
+    ),
+    rentalExtensions: all('SELECT * FROM rental_extensions ORDER BY created_at DESC'),
     reservations: all('SELECT id, code, customer_id, device_id, start_date, end_date, start_at, end_at, schedule_mode, status, notes FROM reservations ORDER BY start_at'),
     maintenance: all(
       `SELECT m.*, d.model, d.imei FROM maintenance m JOIN devices d ON d.id = m.device_id ORDER BY m.started_at DESC`,
@@ -500,7 +524,7 @@ function readData(event, token) {
     response.activityLogs = all(
       `SELECT l.*, u.username FROM activity_logs l LEFT JOIN users u ON u.id = l.user_id
        ORDER BY l.created_at DESC LIMIT 100`,
-    )
+    ).filter((log) => !/^deposit(?:_refund)?:/i.test(log.details))
   }
   return response
 }
@@ -576,7 +600,6 @@ async function saveDevice(event, { token, device }) {
     rateTwelveHour: integer(device.rate_twelve_hour, 'Tarif per 12 jam'),
     rateWeek: integer(device.rate_week, 'Tarif mingguan'),
     rateMonth: integer(device.rate_month, 'Tarif bulanan'),
-    deposit: integer(device.deposit_amount, 'Deposit'),
     accessories: text(device.accessories || '', 'Aksesori', { max: 500 }),
     baseStatus: device.base_status || 'available',
     notes: text(device.notes || '', 'Catatan', { max: 1000 }),
@@ -598,14 +621,14 @@ async function saveDevice(event, { token, device }) {
       }
       run(
         `UPDATE devices SET model=?, capacity_gb=?, color=?, imei=?, serial_number=?, condition=?, battery_health=?,
-         rate_day=?, rate_hour=?, rate_six_hour=?, rate_twelve_hour=?, rate_week=?, rate_month=?, deposit_amount=?, accessories=?, base_status=?, notes=? WHERE id=?`,
-        [values.model, values.capacity, values.color, values.imei, values.serial, values.condition, values.battery, values.rateDay, values.rateHour, values.rateSixHour, values.rateTwelveHour, values.rateWeek, values.rateMonth, values.deposit, values.accessories, values.baseStatus, values.notes, id],
+         rate_day=?, rate_hour=?, rate_six_hour=?, rate_twelve_hour=?, rate_week=?, rate_month=?, accessories=?, base_status=?, notes=? WHERE id=?`,
+        [values.model, values.capacity, values.color, values.imei, values.serial, values.condition, values.battery, values.rateDay, values.rateHour, values.rateSixHour, values.rateTwelveHour, values.rateWeek, values.rateMonth, values.accessories, values.baseStatus, values.notes, id],
       )
     } else {
       run(
         `INSERT INTO devices (model,capacity_gb,color,imei,serial_number,condition,battery_health,rate_day,rate_hour,rate_six_hour,rate_twelve_hour,rate_week,rate_month,deposit_amount,accessories,base_status,notes,created_at)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-        [values.model, values.capacity, values.color, values.imei, values.serial, values.condition, values.battery, values.rateDay, values.rateHour, values.rateSixHour, values.rateTwelveHour, values.rateWeek, values.rateMonth, values.deposit, values.accessories, values.baseStatus, values.notes, new Date().toISOString()],
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,0,?,?,?,?)`,
+        [values.model, values.capacity, values.color, values.imei, values.serial, values.condition, values.battery, values.rateDay, values.rateHour, values.rateSixHour, values.rateTwelveHour, values.rateWeek, values.rateMonth, values.accessories, values.baseStatus, values.notes, new Date().toISOString()],
       )
     }
     logActivity(session, id ? 'Mengubah unit' : 'Menambahkan unit', 'device', id || insertId())
@@ -675,8 +698,9 @@ async function createRental(event, { token, rental }) {
   const deviceId = integer(rental.device_id, 'Unit iPhone', { min: 1 })
   const packageKey = text(rental.rental_package, 'Paket sewa', { required: true, max: 32 })
   const rentalPackage = rentalDomain.rentalPackages[packageKey]
-  if (!rentalPackage) throw new Error('Pilih paket sewa 1, 6, 12, atau 24 jam.')
-  const rentalType = rentalPackage.rentalType
+  const isMultiDay = packageKey === 'multi_day'
+  if (!rentalPackage && !isMultiDay) throw new Error('Pilih paket sewa atau durasi beberapa hari yang valid.')
+  const rentalType = isMultiDay ? 'standard' : rentalPackage.rentalType
   const scheduleMode = 'time'
   const startAt = validDateTime(rental.start_at, 'Waktu mulai')
   const dueAt = validDateTime(rental.due_at, 'Waktu jatuh tempo')
@@ -687,11 +711,16 @@ async function createRental(event, { token, rental }) {
   const due = validDate(dueAt.slice(0, 10), 'Tanggal jatuh tempo')
   const durationMinutes = rentalDomain.calculateRentalMinutes(startAt, dueAt)
   const days = Math.max(1, Math.ceil(durationMinutes / 1440))
+  if (isMultiDay && (durationMinutes < 2880 || durationMinutes % 1440 !== 0 || days > 3650)) {
+    throw new Error('Sewa beberapa hari harus berdurasi 2 sampai 3.650 hari penuh.')
+  }
+  if (!isMultiDay && durationMinutes !== rentalPackage.durationMinutes) {
+    throw new Error('Durasi jadwal harus sesuai dengan paket sewa.')
+  }
   const ratePeriod = 'day'
-  const billingIntervalMinutes = packageKey === 'six_hour' ? 360 : 0
+  const billingIntervalMinutes = !isMultiDay && packageKey === 'six_hour' ? 360 : 0
   const method = validateMethod(rental.payment_method)
-  const downPayment = integer(rental.down_payment, 'Uang muka')
-  const depositPaid = integer(rental.deposit_paid, 'Deposit dibayar')
+  const paymentMode = text(rental.initial_payment_mode, 'Status pembayaran awal', { required: true, max: 16 })
   const reservationId = rental.reservation_id ? integer(rental.reservation_id, 'ID reservasi', { min: 1 }) : null
   const notes = text(rental.agreement_notes || '', 'Catatan perjanjian', { max: 1500 })
   const customer = one("SELECT * FROM customers WHERE id = ? AND status = 'active'", [customerId])
@@ -707,13 +736,23 @@ async function createRental(event, { token, rental }) {
   if (reservationId && (!reservation || reservation.customer_id !== customerId || reservation.device_id !== deviceId || !fitsReservation)) {
     throw new Error('Reservasi tidak aktif atau tidak sesuai dengan pelanggan, unit, dan tanggal sewa.')
   }
-  const rate = device[rentalPackage.rateField]
-  if (rate <= 0) throw new Error(`Atur tarif paket ${rentalPackage.label} unit terlebih dahulu sebelum membuat sewa.`)
-  const subtotal = rentalDomain.calculateFixedPackagePrice(durationMinutes, rentalPackage.durationMinutes, rate)
+  const rate = device[isMultiDay ? 'rate_day' : rentalPackage.rateField]
+  if (rate <= 0) throw new Error(`Atur tarif paket ${isMultiDay ? 'harian' : rentalPackage.label} unit terlebih dahulu sebelum membuat sewa.`)
+  const subtotal = isMultiDay
+    ? rentalDomain.calculateRentalPrice(days, 'day', rate)
+    : rentalDomain.calculateFixedPackagePrice(durationMinutes, rentalPackage.durationMinutes, rate)
   const discountAmount = integer(rental.discount_amount ?? 0, 'Potongan harga', { max: subtotal })
   const total = rentalDomain.calculateDiscountedRentalPrice(subtotal, discountAmount)
-  if (downPayment > total) throw new Error('Uang muka tidak boleh melebihi total setelah potongan harga.')
-  if (depositPaid > device.deposit_amount) throw new Error('Deposit dibayar tidak boleh melebihi nilai deposit unit.')
+  const partialAmount = paymentMode === 'partial'
+    ? integer(rental.initial_payment_amount, 'Pembayaran awal', { min: 1, max: Math.max(0, total - 1) })
+    : 0
+  let initialPayment
+  try {
+    initialPayment = rentalDomain.calculateInitialPayment(total, paymentMode, partialAmount)
+  } catch {
+    if (total < 1) throw new Error('Total sewa harus lebih besar dari nol agar pembayaran awal dapat dicatat.')
+    throw new Error('Pilih pembayaran awal lunas atau jumlah sebagian yang lebih kecil dari total sewa.')
+  }
   const code = `SWA-${new Date().toISOString().replace(/\D/g, '').slice(0, 12)}-${crypto.randomBytes(4).toString('hex').toUpperCase()}`
   await transaction(() => {
     if (!availableForPeriod(deviceId, startAt, dueAt, scheduleMode, reservationId)) {
@@ -722,15 +761,14 @@ async function createRental(event, { token, rental }) {
     run(
       `INSERT INTO rentals (code,customer_id,reservation_id,start_date,due_date,start_at,due_at,rental_type,schedule_mode,duration_days,duration_minutes,billing_interval_minutes,rental_package,rate_period,rate_amount,subtotal,discount_amount,rent_total,deposit_amount,deposit_paid,down_payment,balance,payment_method,agreement_notes,status,created_by,created_at)
        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'active',?,?)`,
-      [code, customerId, reservationId, start, due, startAt, dueAt, rentalType, scheduleMode, days, durationMinutes, billingIntervalMinutes, packageKey, ratePeriod, rate, subtotal, discountAmount, total, device.deposit_amount, depositPaid, downPayment, total - downPayment, method, notes, session.userId, new Date().toISOString()],
+      [code, customerId, reservationId, start, due, startAt, dueAt, rentalType, scheduleMode, days, durationMinutes, billingIntervalMinutes, packageKey, ratePeriod, rate, subtotal, discountAmount, total, 0, 0, initialPayment, total - initialPayment, method, notes, session.userId, new Date().toISOString()],
     )
     const rentalId = insertId()
     run(
       'INSERT INTO rental_items (rental_id,device_id,model_snapshot,imei_snapshot,capacity_snapshot,color_snapshot,daily_rate_snapshot,hourly_rate_snapshot,six_hour_rate_snapshot,twelve_hour_rate_snapshot,accessories_snapshot) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
       [rentalId, deviceId, device.model, device.imei, device.capacity_gb, device.color, device.rate_day, device.rate_hour, device.rate_six_hour, device.rate_twelve_hour, device.accessories],
     )
-    if (downPayment > 0) run('INSERT INTO payments (rental_id,amount,kind,method,paid_at,created_by) VALUES (?,?,?,?,?,?)', [rentalId, downPayment, 'rent', method, new Date().toISOString(), session.userId])
-    if (depositPaid > 0) run('INSERT INTO payments (rental_id,amount,kind,method,paid_at,created_by) VALUES (?,?,?,?,?,?)', [rentalId, depositPaid, 'deposit', method, new Date().toISOString(), session.userId])
+    run('INSERT INTO payments (rental_id,amount,kind,method,paid_at,created_by) VALUES (?,?,?,?,?,?)', [rentalId, initialPayment, 'rent', method, new Date().toISOString(), session.userId])
     if (reservationId) run("UPDATE reservations SET status = 'fulfilled' WHERE id = ?", [reservationId])
     logActivity(session, 'Membuat transaksi sewa', 'rental', rentalId, code)
   })
@@ -745,11 +783,13 @@ async function updateRental(event, { token, rental_id, rental }) {
   const method = validateMethod(rental.payment_method)
   const notes = text(rental.agreement_notes || '', 'Catatan perjanjian', { max: 1500 })
   const discountAmount = integer(rental.discount_amount, 'Potongan harga')
-  const depositAmount = integer(rental.deposit_amount, 'Deposit unit')
 
   await transaction(() => {
     const existing = one("SELECT * FROM rentals WHERE id = ? AND status = 'active'", [rentalId])
     if (!existing) throw new Error('Hanya transaksi sewa yang masih berjalan dapat diedit.')
+    const extensions = all('SELECT added_minutes, amount FROM rental_extensions WHERE rental_id = ?', [rentalId])
+    const extensionMinutes = extensions.reduce((sum, item) => sum + item.added_minutes, 0)
+    const extensionAmount = extensions.reduce((sum, item) => sum + item.amount, 0)
     const scheduleMode = existing.schedule_mode
     let startAt
     let dueAt
@@ -761,20 +801,30 @@ async function updateRental(event, { token, rental_id, rental }) {
     let packageKey = null
     let rentalType = existing.rental_type
     let billingIntervalMinutes = 0
+    let baseDurationMinutes = 0
     if (scheduleMode === 'time') {
       packageKey = text(rental.rental_package, 'Paket sewa', { required: true, max: 32 })
       const rentalPackage = rentalDomain.rentalPackages[packageKey]
-      if (!rentalPackage) throw new Error('Pilih paket sewa yang valid.')
       startAt = validDateTime(rental.start_at, 'Waktu mulai')
       dueAt = validDateTime(rental.due_at, 'Waktu jatuh tempo')
       durationMinutes = rentalDomain.calculateRentalMinutes(startAt, dueAt)
-      if (durationMinutes !== rentalPackage.durationMinutes) throw new Error('Durasi jadwal harus sesuai dengan paket sewa.')
+      baseDurationMinutes = durationMinutes - extensionMinutes
+      if (packageKey === 'multi_day') {
+        if (baseDurationMinutes < 2880 || baseDurationMinutes % 1440 !== 0 || baseDurationMinutes / 1440 > 3650) {
+          throw new Error('Durasi sewa beberapa hari harus berupa 2 sampai 3.650 hari penuh, di luar perpanjangan.')
+        }
+        rentalType = 'standard'
+      } else {
+        if (!rentalPackage || baseDurationMinutes !== rentalPackage.durationMinutes) {
+          throw new Error('Durasi jadwal harus sesuai dengan paket sewa dan perpanjangan yang tercatat.')
+        }
+        rentalType = rentalPackage.rentalType
+        billingIntervalMinutes = packageKey === 'six_hour' ? 360 : 0
+      }
       startDate = startAt.slice(0, 10)
       dueDate = dueAt.slice(0, 10)
       durationDays = Math.max(1, Math.ceil(durationMinutes / 1440))
       ratePeriod = 'day'
-      rentalType = rentalPackage.rentalType
-      billingIntervalMinutes = packageKey === 'six_hour' ? 360 : 0
     } else if (scheduleMode === 'all_day') {
       startDate = validDate(rental.start_date, 'Tanggal mulai')
       dueDate = validDate(rental.due_date, 'Tanggal jatuh tempo')
@@ -797,29 +847,30 @@ async function updateRental(event, { token, rental_id, rental }) {
     }
 
     const rateField = scheduleMode === 'time'
-      ? rentalDomain.rentalPackages[packageKey].rateField
+      ? packageKey === 'multi_day' ? 'rate_day' : rentalDomain.rentalPackages[packageKey].rateField
       : `rate_${ratePeriod}`
     const rate = device[rateField]
     if (rate <= 0) throw new Error('Atur tarif paket unit terlebih dahulu.')
-    const subtotal = scheduleMode === 'time'
-      ? rentalDomain.calculateFixedPackagePrice(durationMinutes, rentalDomain.rentalPackages[packageKey].durationMinutes, rate)
+    const baseSubtotal = scheduleMode === 'time'
+      ? packageKey === 'multi_day'
+        ? rentalDomain.calculateRentalPrice(baseDurationMinutes / 1440, 'day', rate)
+        : rentalDomain.calculateFixedPackagePrice(baseDurationMinutes, rentalDomain.rentalPackages[packageKey].durationMinutes, rate)
       : rentalDomain.calculateRentalPrice(durationDays, ratePeriod, rate)
+    const subtotal = baseSubtotal + extensionAmount
     const total = rentalDomain.calculateDiscountedRentalPrice(subtotal, discountAmount)
     const paidRent = one("SELECT COALESCE(SUM(amount), 0) AS total FROM payments WHERE rental_id = ? AND kind = 'rent'", [rentalId]).total
-    const paidDeposit = one("SELECT COALESCE(SUM(amount), 0) AS total FROM payments WHERE rental_id = ? AND kind = 'deposit'", [rentalId]).total
     if (total < paidRent) throw new Error('Total sewa tidak boleh lebih kecil dari pembayaran sewa yang sudah tercatat.')
-    if (depositAmount < paidDeposit) throw new Error('Deposit unit tidak boleh lebih kecil dari deposit yang sudah diterima.')
 
     run(
       `UPDATE rentals SET customer_id=?, start_date=?, due_date=?, start_at=?, due_at=?,
        rental_type=?, schedule_mode=?, duration_days=?, duration_minutes=?,
        billing_interval_minutes=?, rental_package=?, rate_period=?, rate_amount=?,
-       subtotal=?, discount_amount=?, rent_total=?, deposit_amount=?, balance=?,
+       subtotal=?, discount_amount=?, rent_total=?, balance=?,
        payment_method=?, agreement_notes=? WHERE id=?`,
       [
         customerId, startDate, dueDate, startAt, dueAt, rentalType, scheduleMode,
         durationDays, durationMinutes, billingIntervalMinutes,
-        packageKey, ratePeriod, rate, subtotal, discountAmount, total, depositAmount,
+        packageKey, ratePeriod, rate, subtotal, discountAmount, total,
         total - paidRent, method, notes, rentalId,
       ],
     )
@@ -837,18 +888,88 @@ async function updateRental(event, { token, rental_id, rental }) {
   return true
 }
 
+async function extendRental(event, { token, rental_id, extension_period, days, payment_mode, initial_payment_amount, method }) {
+  const session = requireSession(event, token)
+  const rentalId = integer(rental_id, 'ID transaksi', { min: 1 })
+  const period = extension_period
+  if (!['six_hour', 'twelve_hour', 'day'].includes(period)) throw new Error('Pilih durasi perpanjangan yang valid.')
+  const units = period === 'day' ? integer(days, 'Jumlah hari tambahan', { min: 1, max: 3650 }) : 1
+  const paymentMode = text(payment_mode, 'Status pembayaran perpanjangan', { required: true, max: 16 })
+  const paymentMethod = validateMethod(method)
+  await transaction(() => {
+    const rental = one("SELECT * FROM rentals WHERE id = ? AND status = 'active'", [rentalId])
+    if (!rental) throw new Error('Hanya transaksi sewa yang masih berjalan dapat diperpanjang.')
+    if (rental.schedule_mode !== 'time') throw new Error('Perpanjangan hanya tersedia untuk transaksi dengan jadwal waktu.')
+    const now = currentDateTimeKey()
+    if (rental.start_at > now) throw new Error('Perpanjangan hanya dapat dilakukan setelah masa sewa dimulai.')
+    if (rental.due_at <= now) throw new Error('Masa sewa yang sudah jatuh tempo tidak dapat diperpanjang.')
+    const item = one('SELECT * FROM rental_items WHERE rental_id = ?', [rentalId])
+    if (!item) throw new Error('Data unit pada transaksi tidak ditemukan.')
+    const extension = rentalDomain.calculateRentalExtension(period, units, {
+      rateSixHour: item.six_hour_rate_snapshot,
+      rateTwelveHour: item.twelve_hour_rate_snapshot,
+      rateDay: item.daily_rate_snapshot,
+    })
+    const newDueDate = new Date(`${rental.due_at}:00.000Z`)
+    newDueDate.setUTCMinutes(newDueDate.getUTCMinutes() + extension.addedMinutes)
+    if (!Number.isFinite(newDueDate.getTime())) throw new Error('Jadwal perpanjangan tidak valid.')
+    const newDueAt = `${newDueDate.toISOString().slice(0, 10)}T${newDueDate.toISOString().slice(11, 16)}`
+    if (!availableForPeriod(item.device_id, rental.start_at, newDueAt, 'time', null, rentalId)) {
+      throw new Error('Perpanjangan akan berbenturan dengan transaksi atau reservasi lain.')
+    }
+    const partialAmount = paymentMode === 'partial'
+      ? integer(initial_payment_amount, 'Pembayaran perpanjangan', { min: 1, max: Math.max(0, extension.amount - 1) })
+      : 0
+    let paidAmount
+    if (paymentMode === 'unpaid') {
+      paidAmount = 0
+    } else {
+      try {
+        paidAmount = rentalDomain.calculateInitialPayment(extension.amount, paymentMode, partialAmount)
+      } catch {
+        throw new Error('Pilih pembayaran perpanjangan atau masukkan jumlah sebagian yang lebih kecil dari biayanya.')
+      }
+    }
+    const subtotal = rental.subtotal + extension.amount
+    const rentTotal = rental.rent_total + extension.amount
+    const durationMinutes = rental.duration_minutes + extension.addedMinutes
+    const durationDays = Math.max(1, Math.ceil(durationMinutes / 1440))
+    if (!Number.isSafeInteger(durationMinutes) || durationDays > 3650) {
+      throw new Error('Total masa sewa setelah perpanjangan tidak boleh melebihi 3.650 hari.')
+    }
+    run(
+      `UPDATE rentals SET due_date=?, due_at=?, duration_days=?, duration_minutes=?,
+       subtotal=?, rent_total=?, balance=? WHERE id=?`,
+      [
+        newDueAt.slice(0, 10), newDueAt, durationDays, durationMinutes,
+        subtotal, rentTotal, rental.balance + extension.amount - paidAmount, rentalId,
+      ],
+    )
+    run(
+      `INSERT INTO rental_extensions (rental_id,extension_period,added_minutes,amount,paid_amount,previous_due_at,new_due_at,created_by,created_at)
+       VALUES (?,?,?,?,?,?,?,?,?)`,
+      [rentalId, period, extension.addedMinutes, extension.amount, paidAmount, rental.due_at, newDueAt, session.userId, new Date().toISOString()],
+    )
+    if (paidAmount > 0) {
+      run('INSERT INTO payments (rental_id,amount,kind,method,paid_at,created_by) VALUES (?,?,?,?,?,?)', [
+        rentalId, paidAmount, 'rent', paymentMethod, new Date().toISOString(), session.userId,
+      ])
+    }
+    logActivity(session, 'Memperpanjang transaksi sewa', 'rental', rentalId, `${extension.addedMinutes} menit · ${extension.amount}`)
+  })
+  return true
+}
+
 async function addPayment(event, { token, rental_id, amount, kind, method }) {
   const session = requireSession(event, token)
   const rentalId = integer(rental_id, 'ID transaksi', { min: 1 })
   const paymentAmount = integer(amount, 'Jumlah pembayaran', { min: 1 })
   const paymentKind = kind
   const paymentMethod = validateMethod(method)
-  if (!['rent', 'deposit', 'late_fee', 'damage_fee'].includes(paymentKind)) throw new Error('Jenis pembayaran tidak valid.')
+  if (!['rent', 'late_fee', 'damage_fee'].includes(paymentKind)) throw new Error('Jenis pembayaran tidak valid.')
   await transaction(() => {
     const rental = activeRental(rentalId)
-    if (paymentKind === 'deposit' && rental.status !== 'active') throw new Error('Deposit tambahan tidak dapat dicatat setelah pengembalian.')
     if (paymentKind === 'rent' && paymentAmount > rental.balance) throw new Error('Jumlah pembayaran melebihi sisa biaya sewa.')
-    if (paymentKind === 'deposit' && paymentAmount > rental.deposit_amount - rental.deposit_paid) throw new Error('Jumlah pembayaran melebihi sisa deposit.')
     if (paymentKind === 'late_fee' || paymentKind === 'damage_fee') {
       if (rental.status !== 'returned') throw new Error('Denda dan biaya kerusakan hanya dapat dibayar setelah pengembalian.')
       const returnRecord = one('SELECT * FROM returns WHERE rental_id = ?', [rentalId])
@@ -865,8 +986,6 @@ async function addPayment(event, { token, rental_id, amount, kind, method }) {
     run('INSERT INTO payments (rental_id,amount,kind,method,paid_at,created_by) VALUES (?,?,?,?,?,?)', [rentalId, paymentAmount, paymentKind, paymentMethod, new Date().toISOString(), session.userId])
     if (paymentKind === 'rent') {
       run('UPDATE rentals SET balance = balance - ? WHERE id = ?', [paymentAmount, rentalId])
-    } else {
-      if (paymentKind === 'deposit') run('UPDATE rentals SET deposit_paid = deposit_paid + ? WHERE id = ?', [paymentAmount, rentalId])
     }
     logActivity(session, 'Mencatat pembayaran', 'rental', rentalId, `${paymentKind}: ${paymentAmount}`)
   })
@@ -895,8 +1014,7 @@ async function processReturn(event, { token, rental_id, returned_at, condition, 
     const lateFee = rental.schedule_mode === 'time'
       ? rentalDomain.calculateProratedLateFee(rentalDomain.minutesLate(rental.due_at, returnedAt), item?.daily_rate_snapshot || 0)
       : rentalDomain.calculateLateFee(rentalDomain.daysLate(rental.due_date, returnedAt.slice(0, 10)), item?.daily_rate_snapshot || 0)
-    const depositPaid = rental.deposit_paid
-    const settlement = rentalDomain.calculateDepositSettlement(depositPaid, lateFee, damage)
+    const settlement = rentalDomain.calculateDepositSettlement(rental.deposit_paid, lateFee, damage)
     let resultingStatus = device_status
     if (condition === 'lost') resultingStatus = 'lost'
     else if (resultingStatus === 'available' && (condition !== 'good' || !imei_checked || !accessories_checked)) resultingStatus = 'maintenance'
@@ -1244,17 +1362,21 @@ async function printThermalReceipt(event, { token, rental_id }) {
        color_snapshot AS color, accessories_snapshot FROM rental_items WHERE rental_id = ?`,
       [rentalId],
     )
-    const payments = all('SELECT * FROM payments WHERE rental_id = ? ORDER BY paid_at', [rentalId])
+    const payments = all(
+      "SELECT * FROM payments WHERE rental_id = ? AND kind NOT IN ('deposit', 'deposit_refund') ORDER BY paid_at",
+      [rentalId],
+    )
+    const extensions = all('SELECT * FROM rental_extensions WHERE rental_id = ? ORDER BY created_at', [rentalId])
     const returnRecord = one('SELECT * FROM returns WHERE rental_id = ?', [rentalId])
     const receipt = createThermalReceipt({
       rental: {
         ...rental,
         paidRent: one("SELECT COALESCE(SUM(amount), 0) AS total FROM payments WHERE rental_id = ? AND kind = 'rent'", [rentalId]).total,
-        paidDeposit: one("SELECT COALESCE(SUM(amount), 0) AS total FROM payments WHERE rental_id = ? AND kind = 'deposit'", [rentalId]).total,
       },
       customer: { full_name: rental.customer_name, phone: rental.customer_phone },
       device,
       payments,
+      extensions,
       returnRecord,
       paperWidth,
     })
@@ -1309,6 +1431,7 @@ function registerIpc() {
   ipcMain.handle('customer:archive', archiveCustomer)
   ipcMain.handle('rental:create', createRental)
   ipcMain.handle('rental:update', updateRental)
+  ipcMain.handle('rental:extend', extendRental)
   ipcMain.handle('rental:payment', addPayment)
   ipcMain.handle('rental:return', processReturn)
   ipcMain.handle('reservation:create', createReservation)

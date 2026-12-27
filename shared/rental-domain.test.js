@@ -5,11 +5,13 @@ import {
   calculateDepositSettlement,
   calculateDiscountedRentalPrice,
   calculateFixedPackagePrice,
+  calculateInitialPayment,
   calculateLateFee,
   calculateProratedLateFee,
   calculateRentalMinutes,
   calculateRentalDays,
   calculateRentalPrice,
+  calculateRentalExtension,
   calculateSixHourRentalPrice,
   canUseRentalStartTime,
   daysLate,
@@ -28,6 +30,14 @@ test('weekly and monthly pricing round up to each started billing period', () =>
   assert.equal(calculateRentalPrice(8, 'week', 700000), 1400000)
   assert.equal(calculateRentalPrice(31, 'month', 2000000), 4000000)
   assert.equal(calculateRentalPrice(3, 'day', 100000), 300000)
+})
+
+test('initial payment is recorded as either the full amount or one valid partial amount', () => {
+  assert.equal(calculateInitialPayment(100000, 'full'), 100000)
+  assert.equal(calculateInitialPayment(100000, 'partial', 25000), 25000)
+  assert.throws(() => calculateInitialPayment(100000, 'partial', 0), RangeError)
+  assert.throws(() => calculateInitialPayment(100000, 'partial', 100000), RangeError)
+  assert.throws(() => calculateInitialPayment(0, 'full'), RangeError)
 })
 
 test('late fees apply only to days after the due date at the daily rate', () => {
@@ -56,6 +66,20 @@ test('six-hour rental pricing charges each exact six-hour block', () => {
   assert.equal(calculateSixHourRentalPrice(720, 60000), 120000)
   assert.throws(() => calculateSixHourRentalPrice(359, 60000), /multiple of six hours/)
   assert.throws(() => calculateSixHourRentalPrice(420, 60000), /multiple of six hours/)
+})
+
+test('rental extensions use the selected fixed package or per-day rate', () => {
+  assert.deepEqual(calculateRentalExtension('six_hour', 1, { rateSixHour: 120000 }), {
+    addedMinutes: 360, amount: 120000,
+  })
+  assert.deepEqual(calculateRentalExtension('twelve_hour', 1, { rateTwelveHour: 200000 }), {
+    addedMinutes: 720, amount: 200000,
+  })
+  assert.deepEqual(calculateRentalExtension('day', 3, { rateDay: 250000 }), {
+    addedMinutes: 4320, amount: 750000,
+  })
+  assert.throws(() => calculateRentalExtension('day', 0, { rateDay: 250000 }), RangeError)
+  assert.throws(() => calculateRentalExtension('six_hour', 1, { rateSixHour: 0 }), RangeError)
 })
 
 test('fixed rental package prices require an exact 1, 6, 12, or 24 hour duration', () => {
