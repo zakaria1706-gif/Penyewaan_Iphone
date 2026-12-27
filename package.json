@@ -1,6 +1,6 @@
 {
   "name": "kasirku-desktop",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "private": true,
   "author": "Aumi Sewa iPhone",
   "type": "module",
@@ -23,6 +23,7 @@
     "lucide-react": "^0.468.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "serialport": "^13.0.0",
     "sql.js": "^1.13.0",
     "vite": "^8.4.0"
   },

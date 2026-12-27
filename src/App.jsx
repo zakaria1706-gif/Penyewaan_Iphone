@@ -3,10 +3,11 @@ import {
   ArrowRight, BarChart3, CalendarDays, Check, CheckCircle2,
   ChevronLeft, ChevronRight, CircleHelp, ClipboardCheck, ClipboardList, CreditCard,
   FileSpreadsheet, FileText, HardDriveDownload, History, LayoutDashboard, LogOut, Plus, Printer,
-  Download, RefreshCw, ScanLine, Search, ShieldCheck, Smartphone, Trash2, Users, Wallet, Wrench, X,
+  Download, Pencil, RefreshCw, ScanLine, Search, ShieldCheck, Smartphone, Trash2, Users, Wallet, Wrench, X,
 } from 'lucide-react'
 import {
   calculateDepositSettlement, calculateDiscountedRentalPrice, calculateLateFee, calculateFixedPackagePrice,
+  calculateRentalDays, calculateRentalPrice,
   calculateProratedLateFee, daysLate, minutesLate, rentalPackages,
   calculateRentalMinutes, scheduleContains, schedulesOverlap,
 } from '../shared/rental-domain.js'
@@ -512,22 +513,123 @@ function NewRental({ data, execute, token, role, busy, onSelectRental, notify, p
   </>
 }
 
-function Rentals({ data, execute, token, busy, onSelectRental }) {
+function RentalEditor({ rental, data, token, execute, busy, onClose }) {
+  const isHourly = rental.schedule_mode === 'time'
+  const existingPackage = rental.rental_package && rentalPackages[rental.rental_package]
+    ? rental.rental_package
+    : Object.entries(rentalPackages).find(([, item]) => item.durationMinutes === rental.duration_minutes)?.[0] || 'twenty_four_hour'
+  const [customerId, setCustomerId] = useState(String(rental.customer_id))
+  const [deviceId, setDeviceId] = useState(String(rental.items[0]?.device_id || ''))
+  const [startAt, setStartAt] = useState(isHourly ? rental.start_at : rental.start_date)
+  const [dueDate, setDueDate] = useState(rental.due_date)
+  const [period, setPeriod] = useState(existingPackage)
+  const [legacyRatePeriod, setLegacyRatePeriod] = useState(rental.rate_period)
+  const [discount, setDiscount] = useState(String(rental.discount_amount || 0))
+  const [depositAmount, setDepositAmount] = useState(String(rental.deposit_amount))
+  const [method, setMethod] = useState(rental.payment_method)
+  const [notes, setNotes] = useState(rental.agreement_notes || '')
+  const selectedDevice = data.devices.find((device) => device.id === Number(deviceId))
+  const dueAt = isHourly
+    ? addLocalMinutes(startAt, rentalPackages[period].durationMinutes)
+    : `${dueDate}T23:59`
+  const startDate = isHourly ? startAt.slice(0, 10) : startAt
+  const calculatedDueDate = isHourly ? dueAt.slice(0, 10) : dueDate
+  const durationDays = startDate && calculatedDueDate && calculatedDueDate >= startDate
+    ? calculateRentalDays(startDate, calculatedDueDate)
+    : 0
+  const rate = selectedDevice
+    ? selectedDevice[isHourly ? rentalPackages[period].rateField : `rate_${legacyRatePeriod}`]
+    : 0
+  const subtotal = isHourly ? rate : durationDays ? calculateRentalPrice(durationDays, legacyRatePeriod, rate) : 0
+  const discountAmount = Number(discount)
+  const total = subtotal - discountAmount
+  const validForm = Boolean(
+    customerId && selectedDevice && startAt && dueAt > startAt
+    && Number.isSafeInteger(discountAmount) && discountAmount >= 0 && discountAmount <= rate
+    && total >= rental.paidRent
+    && Number.isSafeInteger(Number(depositAmount)) && Number(depositAmount) >= rental.paidDeposit,
+  )
+
+  const submit = async (event) => {
+    event.preventDefault()
+    const saved = await execute(() => window.rentalApi.updateRental({
+      token,
+      rental_id: rental.id,
+      rental: {
+        customer_id: Number(customerId),
+        device_id: Number(deviceId),
+        start_at: isHourly ? startAt : `${startAt}T00:00`,
+        due_at: dueAt,
+        start_date: startDate,
+        due_date: calculatedDueDate,
+        rental_package: isHourly ? period : null,
+        rate_period: isHourly ? 'day' : legacyRatePeriod,
+        discount_amount: discountAmount,
+        deposit_amount: Number(depositAmount),
+        payment_method: method,
+        agreement_notes: notes,
+      },
+    }), 'Transaksi aktif berhasil diperbarui.')
+    if (saved !== null) onClose()
+  }
+
+  return <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
+    <section className="receipt-modal rental-edit-modal" role="dialog" aria-modal="true" aria-labelledby="rental-edit-title">
+      <div className="receipt-heading"><div><Pencil size={18} /><span><b id="rental-edit-title">Edit transaksi {rental.code}</b><small>Hanya transaksi yang masih berjalan</small></span></div><button className="icon-button" aria-label="Tutup edit transaksi" onClick={onClose}><X size={18} /></button></div>
+      <form className="form-panel" onSubmit={submit}>
+        <SelectField label="Pelanggan" value={customerId} onChange={(event) => setCustomerId(event.target.value)} required options={[
+          ...data.customers.filter((customer) => customer.status === 'active' || customer.id === rental.customer_id).map((customer) => [String(customer.id), `${customer.full_name} · ${customer.phone}`]),
+        ]} />
+        <SelectField label="Unit iPhone" value={deviceId} onChange={(event) => setDeviceId(event.target.value)} required options={[
+          ...data.devices.filter((device) => device.base_status === 'available' || device.id === rental.items[0]?.device_id).map((device) => [String(device.id), `${device.model} ${device.capacity_gb} GB · ${device.color} · IMEI ${device.imei}`]),
+        ]} />
+        <div className="form-grid two">
+          <TextField label={isHourly ? 'Mulai sewa' : 'Tanggal mulai'} type={isHourly ? 'datetime-local' : 'date'} value={startAt} onChange={(event) => setStartAt(event.target.value)} required />
+          {isHourly
+            ? <TextField label="Jatuh tempo" type="datetime-local" value={dueAt} readOnly />
+            : <TextField label="Tanggal jatuh tempo" type="date" min={startDate} value={dueDate} onChange={(event) => setDueDate(event.target.value)} required />}
+          {isHourly
+            ? <SelectField label="Paket sewa" value={period} onChange={(event) => setPeriod(event.target.value)} options={Object.entries(periodLabels)} />
+            : <SelectField label="Periode tarif" value={legacyRatePeriod} onChange={(event) => setLegacyRatePeriod(event.target.value)} options={Object.entries(legacyPeriodLabels)} />}
+          <SelectField label="Metode pembayaran default" value={method} onChange={(event) => setMethod(event.target.value)} options={Object.entries(paymentLabels)} />
+          <TextField label={`Deposit unit (minimal diterima ${money(rental.paidDeposit)})`} type="number" min={rental.paidDeposit} step="1" value={depositAmount} onChange={(event) => setDepositAmount(event.target.value)} required />
+          <TextField label="Potongan harga (Rp)" type="number" min="0" max={rate} step="1" value={discount} onChange={(event) => setDiscount(event.target.value)} required />
+        </div>
+        <TextAreaField label="Catatan perjanjian" value={notes} onChange={(event) => setNotes(event.target.value)} rows="3" maxLength="1500" />
+        <div className="quote-panel">
+          <div className="quote-row"><span>{isHourly ? 'Tarif paket' : `${durationDays} hari · tarif ${legacyPeriodLabels[legacyRatePeriod]?.toLowerCase()}`}</span><b>{money(subtotal)}</b></div>
+          <div className="quote-row"><span>Total sewa setelah potongan</span><b>{money(total)}</b></div>
+          <div className="quote-row"><span>Telah dibayar (riwayat tidak diubah)</span><b>{money(rental.paidRent)}</b></div>
+          <div className="quote-row"><span>Sisa sewa baru</span><b>{money(Math.max(0, total - rental.paidRent))}</b></div>
+        </div>
+        {total < rental.paidRent && <div className="form-error" role="alert">Total sewa tidak boleh lebih kecil dari pembayaran yang sudah tercatat.</div>}
+        {Number(depositAmount) < rental.paidDeposit && <div className="form-error" role="alert">Deposit unit tidak boleh lebih kecil dari deposit yang sudah diterima.</div>}
+        <div className="form-actions"><button type="button" className="button secondary" onClick={onClose}>Batal</button><button className="button primary" disabled={busy || !validForm}><Check size={15} /> Simpan perubahan</button></div>
+      </form>
+    </section>
+  </div>
+}
+
+function Rentals({ data, execute, token, role, busy, onSelectRental }) {
   const [query, setQuery] = useState('')
   const [paymentDrafts, setPaymentDrafts] = useState({})
   const [paymentKinds, setPaymentKinds] = useState({})
-  const [method, setMethod] = useState('cash')
+  const [paymentMethods, setPaymentMethods] = useState({})
+  const [editingRental, setEditingRental] = useState(null)
   const filtered = data.rentals.filter((rental) => `${rental.code} ${rental.customer?.full_name || ''} ${rental.items[0]?.imei || ''}`.toLowerCase().includes(query.toLowerCase()))
   const pay = async (rental, paymentKind) => {
     const amount = Number(paymentDrafts[rental.id]) || 0
     if (!amount || !paymentKind) return
-    await execute(() => window.rentalApi.addPayment({ token, rental_id: rental.id, amount, kind: paymentKind, method }), 'Pembayaran berhasil dicatat.')
+    await execute(() => window.rentalApi.addPayment({
+      token, rental_id: rental.id, amount, kind: paymentKind,
+      method: paymentMethods[rental.id] || rental.payment_method || 'cash',
+    }), 'Pembayaran berhasil dicatat.')
     setPaymentDrafts((current) => ({ ...current, [rental.id]: '' }))
   }
   return <>
     <PageHeading eyebrow="PENYEWAAN" title="Transaksi & riwayat sewa" subtitle="Pantau status pembayaran, masa sewa, deposit, dan unit yang sedang dipinjam." />
     <section className="panel table-panel"><div className="panel-heading"><div><h2>Semua transaksi <span className="count-pill">{filtered.length}</span></h2><p>Klik transaksi untuk melihat invoice dan bukti serah terima.</p></div><div className="search-box"><Search size={16} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Kode, pelanggan, atau IMEI…" /></div></div>
-      <div className="table-scroll"><table><thead><tr><th>KODE / PELANGGAN</th><th>UNIT / IMEI</th><th>PERIODE</th><th>TOTAL / SISA</th><th>DEPOSIT</th><th>STATUS</th><th>PEMBAYARAN</th></tr></thead><tbody>{filtered.map((rental) => {
+      <div className="table-scroll"><table><thead><tr><th>KODE / PELANGGAN</th><th>UNIT / IMEI</th><th>PERIODE</th><th>TOTAL / SISA</th><th>DEPOSIT</th><th>STATUS</th><th>PEMBAYARAN</th>{role === 'admin' && <th></th>}</tr></thead><tbody>{filtered.map((rental) => {
         const returnRecord = data.returns.find((record) => record.rental_id === rental.id)
         const allocatedLate = returnRecord ? Math.min(returnRecord.late_fee, returnRecord.deposit_deduction) : 0
         const allocatedDamage = returnRecord ? Math.max(0, returnRecord.deposit_deduction - allocatedLate) : 0
@@ -551,13 +653,15 @@ function Rentals({ data, execute, token, busy, onSelectRental }) {
         <td>{paymentOptions.length ? <div className="inline-payment">
           <select aria-label="Jenis pembayaran" value={selectedKind} onChange={(event) => setPaymentKinds((current) => ({ ...current, [rental.id]: event.target.value }))}>{paymentOptions.map(([kind, label]) => <option key={kind} value={kind}>{label}</option>)}</select>
           <input aria-label="Jumlah pembayaran" type="number" min="1" max={maxPayment} value={paymentDrafts[rental.id] || ''} onChange={(event) => setPaymentDrafts((current) => ({ ...current, [rental.id]: event.target.value }))} placeholder="Rp" />
-          <select aria-label="Metode pembayaran" value={method} onChange={(event) => setMethod(event.target.value)}>{Object.entries(paymentLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select>
+          <select aria-label="Metode pembayaran" value={paymentMethods[rental.id] || rental.payment_method || 'cash'} onChange={(event) => setPaymentMethods((current) => ({ ...current, [rental.id]: event.target.value }))}>{Object.entries(paymentLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select>
           <button className="button small-button" disabled={busy || !selectedKind} onClick={() => pay(rental, selectedKind)}>Catat</button>
         </div> : <span className="muted">Lunas</span>}{returnRecord?.outstanding_fee > 0 && <small>Sisa biaya kembali {money(returnRecord.outstanding_fee)}</small>}</td>
+        {role === 'admin' && <td>{rental.status === 'active' && <button className="button secondary small-button" disabled={busy} onClick={() => setEditingRental(rental)}><Pencil size={13} /> Edit</button>}</td>}
       </tr>
       })}</tbody></table></div>
       {!filtered.length && <EmptyState title="Belum ada transaksi sewa" subtitle="Transaksi sewa baru akan tercatat di sini." />}
     </section>
+    {editingRental && <RentalEditor rental={editingRental} data={data} token={token} execute={execute} busy={busy} onClose={() => setEditingRental(null)} />}
   </>
 }
 
@@ -925,7 +1029,11 @@ function UsersPage({ data, execute, token, currentUser, busy }) {
 
 function PrinterSettings({ token, execute, busy }) {
   const [printers, setPrinters] = useState([])
+  const [bluetoothPorts, setBluetoothPorts] = useState([])
+  const [connectionType, setConnectionType] = useState('windows')
   const [printerName, setPrinterName] = useState('')
+  const [bluetoothPort, setBluetoothPort] = useState('')
+  const [bluetoothBaudRate, setBluetoothBaudRate] = useState('9600')
   const [paperWidth, setPaperWidth] = useState('58')
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
@@ -935,7 +1043,11 @@ function PrinterSettings({ token, execute, busy }) {
     try {
       const config = await window.rentalApi.getPrinterConfiguration({ token })
       setPrinters(config.printers)
+      setBluetoothPorts(config.bluetoothPorts)
+      setConnectionType(config.connectionType)
       setPrinterName(config.printerName)
+      setBluetoothPort(config.bluetoothPort)
+      setBluetoothBaudRate(config.bluetoothBaudRate)
       setPaperWidth(String(config.paperWidth))
     } catch (loadError) {
       setError(loadError.message || 'Daftar printer tidak dapat dimuat.')
@@ -947,26 +1059,47 @@ function PrinterSettings({ token, execute, busy }) {
   const save = async (event) => {
     event.preventDefault()
     const saved = await execute(() => window.rentalApi.savePrinterConfiguration({
-      token, printer_name: printerName, paper_width: Number(paperWidth),
+      token,
+      connection_type: connectionType,
+      printer_name: printerName,
+      bluetooth_port: bluetoothPort,
+      bluetooth_baud_rate: Number(bluetoothBaudRate),
+      paper_width: Number(paperWidth),
     }), 'Pengaturan printer thermal berhasil disimpan.')
     if (saved !== null) await refresh()
   }
-  const savedPrinterUnavailable = Boolean(printerName && !printers.some((printer) => printer.name === printerName))
+  const savedPrinterUnavailable = connectionType === 'windows' && Boolean(printerName && !printers.some((printer) => printer.name === printerName))
+  const savedBluetoothUnavailable = connectionType === 'bluetooth' && Boolean(bluetoothPort && !bluetoothPorts.some((port) => port.path === bluetoothPort))
   return <>
-    <PageHeading eyebrow="PENGATURAN" title="Printer thermal" subtitle="Pilih printer Windows dan sesuaikan nota untuk kertas 58 atau 80 mm." action={<button className="button secondary" onClick={refresh} disabled={loading}><RefreshCw size={15} /> Muat ulang printer</button>} />
+    <PageHeading eyebrow="PENGATURAN" title="Printer thermal" subtitle="Cetak melalui printer Windows atau Bluetooth langsung lewat port serial." action={<button className="button secondary" onClick={refresh} disabled={loading}><RefreshCw size={15} /> Muat ulang printer</button>} />
     <form className="panel form-panel printer-settings" onSubmit={save}>
-      <div className="panel-heading"><div><h2>Printer nota</h2><p>Printer Bluetooth harus sudah dipasangkan dan ditambahkan di Windows.</p></div><Printer size={20} /></div>
-      <SelectField label="Printer yang terhubung" value={printerName} onChange={(event) => setPrinterName(event.target.value)} required disabled={loading} options={[
+      <div className="panel-heading"><div><h2>Printer nota</h2><p>Pilih metode koneksi yang sesuai dengan printer thermal.</p></div><Printer size={20} /></div>
+      <SelectField label="Metode koneksi printer" value={connectionType} onChange={(event) => setConnectionType(event.target.value)} options={[
+        ['windows', 'Printer Windows (driver)'],
+        ['bluetooth', 'Bluetooth langsung (COM)'],
+      ]} />
+      {connectionType === 'windows' ? <SelectField label="Printer yang terhubung" value={printerName} onChange={(event) => setPrinterName(event.target.value)} required disabled={loading} options={[
         ['', loading ? 'Memuat daftar printer…' : 'Pilih printer thermal'],
         ...(savedPrinterUnavailable ? [[printerName, `${printerName} · tidak terhubung`]] : []),
         ...printers.map((printer) => [printer.name, `${printer.displayName}${printer.isDefault ? ' · Default' : ''}`]),
-      ]} />
+      ]} /> : <SelectField label="Port serial Bluetooth" value={bluetoothPort} onChange={(event) => setBluetoothPort(event.target.value)} required disabled={loading} options={[
+        ['', loading ? 'Memuat daftar port…' : 'Pilih port COM Bluetooth'],
+        ...(savedBluetoothUnavailable ? [[bluetoothPort, `${bluetoothPort} · tidak tersedia`]] : []),
+        ...bluetoothPorts.map((port) => [port.path, port.displayName]),
+      ]} />}
+      {connectionType === 'bluetooth' && <SelectField label="Kecepatan port" value={bluetoothBaudRate} onChange={(event) => setBluetoothBaudRate(event.target.value)} options={[
+        ['9600', '9600 bps'], ['19200', '19200 bps'], ['38400', '38400 bps'], ['57600', '57600 bps'], ['115200', '115200 bps'],
+      ]} />}
       <SelectField label="Lebar kertas" value={paperWidth} onChange={(event) => setPaperWidth(event.target.value)} options={ [['58', '58 mm'], ['80', '80 mm']] } />
-      <div className="quote-note">Jika printer iWare tidak muncul, pasangkan melalui Pengaturan Windows → Bluetooth & perangkat → Printer & pemindai, lalu muat ulang daftar.</div>
+      <div className="quote-note">{connectionType === 'bluetooth'
+        ? 'Pasangkan printer Bluetooth di Windows, lalu buat/pilih port COM keluar untuk perangkat tersebut. Mode langsung mengirim nota ESC/POS tanpa driver printer Windows; umumnya mendukung printer Bluetooth Classic dengan port serial.'
+        : 'Printer Bluetooth harus sudah dipasangkan dan ditambahkan di Windows melalui Bluetooth & perangkat → Printer & pemindai.'}</div>
       {error && <div className="form-error" role="alert">{error}</div>}
-      {!loading && printers.length === 0 && <div className="form-error" role="status">Windows belum menemukan printer. Pastikan driver printer terpasang dan statusnya online.</div>}
+      {!loading && connectionType === 'windows' && printers.length === 0 && <div className="form-error" role="status">Windows belum menemukan printer. Pastikan driver printer terpasang dan statusnya online.</div>}
+      {!loading && connectionType === 'bluetooth' && bluetoothPorts.length === 0 && <div className="form-error" role="status">Port serial Bluetooth belum ditemukan. Pasangkan printer di Windows dan siapkan port COM keluar.</div>}
       {savedPrinterUnavailable && <div className="form-error" role="status">Printer tersimpan tidak tersedia. Sambungkan kembali atau pilih printer lain dari daftar Windows.</div>}
-      <button className="button primary" disabled={busy || loading || !printerName || savedPrinterUnavailable}><Check size={15} /> Simpan pengaturan printer</button>
+      {savedBluetoothUnavailable && <div className="form-error" role="status">Port Bluetooth tersimpan tidak tersedia. Hubungkan printer kembali atau pilih port lain.</div>}
+      <button className="button primary" disabled={busy || loading || (connectionType === 'windows' ? !printerName || savedPrinterUnavailable : !bluetoothPort || savedBluetoothUnavailable)}><Check size={15} /> Simpan pengaturan printer</button>
     </form>
   </>
 }
@@ -984,7 +1117,7 @@ function RentalReceipt({ rental, data, onClose, token, notify }) {
       document.body.dataset.thermalWidth = String(config.paperWidth)
       document.body.classList.add('thermal-print')
       await window.rentalApi.printThermalReceipt({ token, rental_id: rental.id })
-      notify(`Nota dikirim ke ${config.printerName}.`)
+      notify(`Nota dikirim melalui ${config.connectionType === 'bluetooth' ? config.bluetoothPort : config.printerName}.`)
     } catch (error) {
       notify(error.message || 'Nota thermal gagal dicetak.')
     } finally {
@@ -996,10 +1129,10 @@ function RentalReceipt({ rental, data, onClose, token, notify }) {
     <div className="receipt-heading"><div><span className="brand-icon"><Smartphone size={18} /></span><span><b>AUMI SEWA IPHONE</b><small>INVOICE & BUKTI SERAH TERIMA</small></span></div><button className="icon-button no-print" aria-label="Tutup invoice" onClick={onClose}><X size={18} /></button></div>
     <div className="receipt-title"><h2>{rental.code}</h2><StatusBadge value={rentalStatus(rental)} /></div>
     <div className="receipt-grid"><div><small>Pelanggan</small><b>{rental.customer?.full_name}</b><span>Telepon: {rental.customer?.phone}</span></div><div><small>Perangkat</small><b>{device?.model} · {device?.capacity_gb} GB · {device?.color}</b><span>IMEI: {device?.imei_snapshot || device?.imei}</span><span>Aksesori: {device?.accessories_snapshot || '—'}</span></div></div>
-    <div className="receipt-grid"><div><small>Periode sewa</small><b>{rentalScheduleLabel(rental)}</b><span>{rentalDurationLabel(rental)} · Tarif paket {money(rental.rate_amount)}</span></div><div><small>Pembayaran</small><b>Total sewa {money(rental.rent_total)}</b><span>Subtotal {money(rental.subtotal ?? rental.rent_total)} · Potongan {money(rental.discount_amount || 0)}</span><span>DP {money(rental.down_payment)} · Sisa {money(rental.balance)}</span><span>Deposit diterima {money(rental.paidDeposit)} / {money(rental.deposit_amount)}</span></div></div>
+    <div className="receipt-grid"><div><small>Periode sewa</small><b>{rentalScheduleLabel(rental)}</b><span>{rentalDurationLabel(rental)} · Tarif paket {money(rental.rate_amount)}</span></div><div><small>Pembayaran</small><b>Total sewa {money(rental.rent_total)}</b><span>Subtotal {money(rental.subtotal ?? rental.rent_total)} · Potongan {money(rental.discount_amount || 0)}</span><span>DP / dibayar {money(rental.paidRent ?? rental.down_payment)} · Sisa {money(rental.balance)}</span><span>Deposit diterima {money(rental.paidDeposit)} / {money(rental.deposit_amount)}</span></div></div>
     {rental.agreement_notes && <div className="receipt-notes"><b>Catatan perjanjian</b><p>{rental.agreement_notes}</p></div>}
     {paymentRecords.length > 0 && <div className="receipt-notes"><b>Riwayat pembayaran</b>{paymentRecords.map((payment) => <p key={payment.id}>{dateTimeLabel(payment.paid_at)} · {paymentKindLabels[payment.kind]} · {paymentLabels[payment.method]} · {money(payment.amount)}</p>)}</div>}
-    {returnRecord && <div className="receipt-notes"><b>Pengembalian</b><p>{rental.schedule_mode === 'time' ? dateTimeLabel(returnRecord.returned_at) : dateLabel(returnRecord.returned_at)} · {conditionLabels[returnRecord.condition]} · Denda {money(returnRecord.late_fee)} · Kerusakan {money(returnRecord.damage_fee)} · Deposit kembali {money(returnRecord.deposit_refund)}</p>{returnRecord.photo_name && <button className="text-button no-print" onClick={() => openAttachment(token, returnRecord.photo_name, notify)}>Buka foto kondisi</button>}</div>}
+    {returnRecord && <div className="receipt-notes"><b>Pengembalian</b><p>{dateTimeLabel(returnRecord.returned_at)} · {conditionLabels[returnRecord.condition]} · Denda {money(returnRecord.late_fee)} · Kerusakan {money(returnRecord.damage_fee)} · Deposit kembali {money(returnRecord.deposit_refund)}</p>{returnRecord.photo_name && <button className="text-button no-print" onClick={() => openAttachment(token, returnRecord.photo_name, notify)}>Buka foto kondisi</button>}</div>}
     <div className="receipt-signatures"><span>Diserahkan oleh<br /><br />____________________</span><span>Diterima pelanggan<br /><br />____________________</span></div>
     <div className="button-row no-print"><button className="button primary" onClick={printThermalReceipt}><Printer size={15} /> Cetak thermal</button><button className="button secondary" onClick={() => printReceipt()}><Printer size={15} /> Cetak / simpan PDF</button><button className="button secondary" onClick={onClose}>Tutup</button></div>
   </section></div>
@@ -1128,7 +1261,7 @@ function App() {
     case 'Unit iPhone': content = user.role === 'admin' ? <Devices data={data} execute={execute} token={user.token} busy={busy} /> : null; break
     case 'Pelanggan': content = user.role === 'admin' ? <Customers data={data} execute={execute} token={user.token} notify={setNotice} busy={busy} /> : null; break
     case 'Sewa Baru': content = <NewRental data={data} execute={execute} token={user.token} role={user.role} busy={busy} onSelectRental={selectRental} notify={setNotice} prefill={rentalDraft} onComplete={() => setRentalDraft(null)} />; break
-    case 'Transaksi & Riwayat': content = <Rentals data={data} execute={execute} token={user.token} busy={busy} onSelectRental={selectRental} />; break
+    case 'Transaksi & Riwayat': content = <Rentals data={data} execute={execute} token={user.token} role={user.role} busy={busy} onSelectRental={selectRental} />; break
     case 'Pengembalian': content = <Returns data={data} execute={execute} token={user.token} notify={setNotice} busy={busy} />; break
     case 'Kalender': content = <><Reservations data={data} execute={execute} token={user.token} busy={busy} onConvert={(reservation) => { setRentalDraft(reservation); setPage('Sewa Baru') }} /><Calendar data={data} onSelectRental={selectRental} /></>; break
     case 'Riwayat & Laporan': content = user.role === 'admin' ? <Reports data={data} execute={execute} token={user.token} role={user.role} /> : null; break

@@ -8,6 +8,8 @@ const { createReportWorkbook } = require('../shared/report-workbook.cjs')
 const { migrateHourlyRentalSchema } = require('../shared/hourly-schema-migration.cjs')
 const { migrateProductFeatures } = require('../shared/product-feature-migration.cjs')
 const { passwordMaterial, resetAdminCredentials, validateNewPassword } = require('../shared/admin-password-recovery.cjs')
+const { SerialPort } = require('serialport')
+const { createThermalReceipt } = require('../shared/thermal-receipt.cjs')
 
 const userSessions = new Map()
 const failedLogins = new Map()
@@ -392,13 +394,14 @@ function recordLoginFailure(username) {
   }
 }
 
-function availableForPeriod(deviceId, startAt, endAt, scheduleMode, ignoreReservationId = null) {
+function availableForPeriod(deviceId, startAt, endAt, scheduleMode, ignoreReservationId = null, ignoreRentalId = null) {
   const device = one('SELECT * FROM devices WHERE id = ? AND archived = 0', [deviceId])
   if (!device || device.base_status !== 'available') return false
   const rentals = all(
-    `SELECT r.start_at, r.due_at, r.schedule_mode FROM rentals r
-     JOIN rental_items i ON i.rental_id = r.id WHERE i.device_id = ? AND r.status = 'active'`,
-    [deviceId],
+    `SELECT r.id, r.start_at, r.due_at, r.schedule_mode FROM rentals r
+     JOIN rental_items i ON i.rental_id = r.id WHERE i.device_id = ? AND r.status = 'active'
+     AND (? IS NULL OR r.id != ?)`,
+    [deviceId, ignoreRentalId, ignoreRentalId],
   )
   if (rentals.some((rental) => rentalDomain.schedulesOverlap(
     startAt, endAt, scheduleMode, rental.start_at, rental.due_at, rental.schedule_mode,
@@ -734,6 +737,106 @@ async function createRental(event, { token, rental }) {
   return code
 }
 
+async function updateRental(event, { token, rental_id, rental }) {
+  const session = requireSession(event, token, ['admin'])
+  const rentalId = integer(rental_id, 'ID transaksi', { min: 1 })
+  const customerId = integer(rental.customer_id, 'Pelanggan', { min: 1 })
+  const deviceId = integer(rental.device_id, 'Unit iPhone', { min: 1 })
+  const method = validateMethod(rental.payment_method)
+  const notes = text(rental.agreement_notes || '', 'Catatan perjanjian', { max: 1500 })
+  const discountAmount = integer(rental.discount_amount, 'Potongan harga')
+  const depositAmount = integer(rental.deposit_amount, 'Deposit unit')
+
+  await transaction(() => {
+    const existing = one("SELECT * FROM rentals WHERE id = ? AND status = 'active'", [rentalId])
+    if (!existing) throw new Error('Hanya transaksi sewa yang masih berjalan dapat diedit.')
+    const scheduleMode = existing.schedule_mode
+    let startAt
+    let dueAt
+    let startDate
+    let dueDate
+    let durationDays
+    let durationMinutes
+    let ratePeriod
+    let packageKey = null
+    let rentalType = existing.rental_type
+    let billingIntervalMinutes = 0
+    if (scheduleMode === 'time') {
+      packageKey = text(rental.rental_package, 'Paket sewa', { required: true, max: 32 })
+      const rentalPackage = rentalDomain.rentalPackages[packageKey]
+      if (!rentalPackage) throw new Error('Pilih paket sewa yang valid.')
+      startAt = validDateTime(rental.start_at, 'Waktu mulai')
+      dueAt = validDateTime(rental.due_at, 'Waktu jatuh tempo')
+      durationMinutes = rentalDomain.calculateRentalMinutes(startAt, dueAt)
+      if (durationMinutes !== rentalPackage.durationMinutes) throw new Error('Durasi jadwal harus sesuai dengan paket sewa.')
+      startDate = startAt.slice(0, 10)
+      dueDate = dueAt.slice(0, 10)
+      durationDays = Math.max(1, Math.ceil(durationMinutes / 1440))
+      ratePeriod = 'day'
+      rentalType = rentalPackage.rentalType
+      billingIntervalMinutes = packageKey === 'six_hour' ? 360 : 0
+    } else if (scheduleMode === 'all_day') {
+      startDate = validDate(rental.start_date, 'Tanggal mulai')
+      dueDate = validDate(rental.due_date, 'Tanggal jatuh tempo')
+      durationDays = rentalDomain.calculateRentalDays(startDate, dueDate)
+      startAt = `${startDate}T00:00`
+      dueAt = `${dueDate}T23:59`
+      durationMinutes = 0
+      ratePeriod = rental.rate_period
+      if (!['day', 'week', 'month'].includes(ratePeriod)) throw new Error('Periode tarif transaksi tidak valid.')
+      rentalType = 'standard'
+    } else {
+      throw new Error('Jadwal transaksi tidak valid.')
+    }
+    const customer = one("SELECT id FROM customers WHERE id = ? AND status != 'archived'", [customerId])
+    if (!customer) throw new Error('Pelanggan tidak ditemukan.')
+    const device = one('SELECT * FROM devices WHERE id = ? AND archived = 0', [deviceId])
+    if (!device) throw new Error('Unit iPhone tidak ditemukan.')
+    if (!availableForPeriod(deviceId, startAt, dueAt, scheduleMode, null, rentalId)) {
+      throw new Error('Unit sudah disewa/dipesan pada jadwal tersebut atau sedang tidak tersedia.')
+    }
+
+    const rateField = scheduleMode === 'time'
+      ? rentalDomain.rentalPackages[packageKey].rateField
+      : `rate_${ratePeriod}`
+    const rate = device[rateField]
+    if (rate <= 0) throw new Error('Atur tarif paket unit terlebih dahulu.')
+    const subtotal = scheduleMode === 'time'
+      ? rentalDomain.calculateFixedPackagePrice(durationMinutes, rentalDomain.rentalPackages[packageKey].durationMinutes, rate)
+      : rentalDomain.calculateRentalPrice(durationDays, ratePeriod, rate)
+    const total = rentalDomain.calculateDiscountedRentalPrice(subtotal, discountAmount)
+    const paidRent = one("SELECT COALESCE(SUM(amount), 0) AS total FROM payments WHERE rental_id = ? AND kind = 'rent'", [rentalId]).total
+    const paidDeposit = one("SELECT COALESCE(SUM(amount), 0) AS total FROM payments WHERE rental_id = ? AND kind = 'deposit'", [rentalId]).total
+    if (total < paidRent) throw new Error('Total sewa tidak boleh lebih kecil dari pembayaran sewa yang sudah tercatat.')
+    if (depositAmount < paidDeposit) throw new Error('Deposit unit tidak boleh lebih kecil dari deposit yang sudah diterima.')
+
+    run(
+      `UPDATE rentals SET customer_id=?, start_date=?, due_date=?, start_at=?, due_at=?,
+       rental_type=?, schedule_mode=?, duration_days=?, duration_minutes=?,
+       billing_interval_minutes=?, rental_package=?, rate_period=?, rate_amount=?,
+       subtotal=?, discount_amount=?, rent_total=?, deposit_amount=?, balance=?,
+       payment_method=?, agreement_notes=? WHERE id=?`,
+      [
+        customerId, startDate, dueDate, startAt, dueAt, rentalType, scheduleMode,
+        durationDays, durationMinutes, billingIntervalMinutes,
+        packageKey, ratePeriod, rate, subtotal, discountAmount, total, depositAmount,
+        total - paidRent, method, notes, rentalId,
+      ],
+    )
+    run(
+      `UPDATE rental_items SET device_id=?, model_snapshot=?, imei_snapshot=?, capacity_snapshot=?,
+       color_snapshot=?, daily_rate_snapshot=?, hourly_rate_snapshot=?, six_hour_rate_snapshot=?,
+       twelve_hour_rate_snapshot=?, accessories_snapshot=? WHERE rental_id=?`,
+      [
+        deviceId, device.model, device.imei, device.capacity_gb, device.color, device.rate_day,
+        device.rate_hour, device.rate_six_hour, device.rate_twelve_hour, device.accessories, rentalId,
+      ],
+    )
+    logActivity(session, 'Mengubah transaksi sewa', 'rental', rentalId, existing.code)
+  })
+  return true
+}
+
 async function addPayment(event, { token, rental_id, amount, kind, method }) {
   const session = requireSession(event, token)
   const rentalId = integer(rental_id, 'ID transaksi', { min: 1 })
@@ -1021,32 +1124,97 @@ async function backupDatabase(event, { token }) {
 async function getPrinterConfiguration(event, { token }) {
   requireSession(event, token)
   const printers = await event.sender.getPrintersAsync()
+  const bluetoothPorts = await SerialPort.list()
   return {
     printers: printers.map((printer) => ({
       name: printer.name,
       displayName: printer.displayName || printer.name,
       isDefault: Boolean(printer.isDefault),
     })),
+    bluetoothPorts: bluetoothPorts.map((port) => ({
+      path: port.path,
+      displayName: [port.path, port.friendlyName, port.manufacturer].filter(Boolean).join(' · '),
+    })),
+    connectionType: one("SELECT setting_value FROM app_settings WHERE setting_key = 'thermal_connection_type'")?.setting_value || 'windows',
     printerName: one("SELECT setting_value FROM app_settings WHERE setting_key = 'thermal_printer_name'")?.setting_value || '',
+    bluetoothPort: one("SELECT setting_value FROM app_settings WHERE setting_key = 'thermal_bluetooth_port'")?.setting_value || '',
+    bluetoothBaudRate: one("SELECT setting_value FROM app_settings WHERE setting_key = 'thermal_bluetooth_baud_rate'")?.setting_value || '9600',
     paperWidth: one("SELECT setting_value FROM app_settings WHERE setting_key = 'thermal_paper_width'")?.setting_value || '58',
   }
 }
 
-async function savePrinterConfiguration(event, { token, printer_name, paper_width }) {
+async function savePrinterConfiguration(event, { token, connection_type, printer_name, bluetooth_port, bluetooth_baud_rate, paper_width }) {
   const session = requireSession(event, token, ['admin'])
-  const printerName = text(printer_name, 'Nama printer', { required: true, max: 256 })
+  if (!['windows', 'bluetooth'].includes(connection_type)) throw new Error('Pilih koneksi printer yang valid.')
   const paperWidth = integer(Number(paper_width), 'Lebar kertas')
   if (![58, 80].includes(paperWidth)) throw new Error('Pilih lebar kertas thermal 58 atau 80 mm.')
-  const printers = await event.sender.getPrintersAsync()
-  if (!printers.some((printer) => printer.name === printerName)) {
-    throw new Error('Printer tidak ditemukan oleh Windows. Hubungkan/pasangkan printer melalui pengaturan Windows, lalu muat ulang daftar.')
+  const bluetoothBaudRate = integer(Number(bluetooth_baud_rate || 9600), 'Kecepatan Bluetooth')
+  if (![9600, 19200, 38400, 57600, 115200].includes(bluetoothBaudRate)) {
+    throw new Error('Pilih kecepatan port Bluetooth yang didukung.')
+  }
+  let detail
+  if (connection_type === 'windows') {
+    const printerName = text(printer_name, 'Nama printer', { required: true, max: 256 })
+    const printers = await event.sender.getPrintersAsync()
+    if (!printers.some((printer) => printer.name === printerName)) {
+      throw new Error('Printer tidak ditemukan oleh Windows. Hubungkan/pasangkan printer melalui pengaturan Windows, lalu muat ulang daftar.')
+    }
+    detail = printerName
+  } else {
+    const bluetoothPort = text(bluetooth_port, 'Port Bluetooth', { required: true, max: 16 })
+    if (!/^COM\d+$/i.test(bluetoothPort)) throw new Error('Pilih port COM Bluetooth yang valid.')
+    const ports = await SerialPort.list()
+    if (!ports.some((port) => port.path.toUpperCase() === bluetoothPort.toUpperCase())) {
+      throw new Error('Port Bluetooth tidak ditemukan. Pasangkan printer di Windows, buat port COM keluar, lalu muat ulang daftar.')
+    }
+    detail = bluetoothPort.toUpperCase()
   }
   await transaction(() => {
-    run('INSERT OR REPLACE INTO app_settings (setting_key,setting_value) VALUES (?,?)', ['thermal_printer_name', printerName])
+    run('INSERT OR REPLACE INTO app_settings (setting_key,setting_value) VALUES (?,?)', ['thermal_connection_type', connection_type])
     run('INSERT OR REPLACE INTO app_settings (setting_key,setting_value) VALUES (?,?)', ['thermal_paper_width', String(paperWidth)])
-    logActivity(session, 'Mengatur printer thermal', 'settings', null, `${printerName} (${paperWidth} mm)`)
+    if (connection_type === 'windows') {
+      run('INSERT OR REPLACE INTO app_settings (setting_key,setting_value) VALUES (?,?)', ['thermal_printer_name', detail])
+    } else {
+      run('INSERT OR REPLACE INTO app_settings (setting_key,setting_value) VALUES (?,?)', ['thermal_bluetooth_port', detail])
+      run('INSERT OR REPLACE INTO app_settings (setting_key,setting_value) VALUES (?,?)', ['thermal_bluetooth_baud_rate', String(bluetoothBaudRate)])
+    }
+    logActivity(session, 'Mengatur printer thermal', 'settings', null, `${connection_type}: ${detail} (${paperWidth} mm)`)
   })
   return true
+}
+
+async function printBluetoothReceipt(portName, baudRate, receipt) {
+  const port = new SerialPort({ path: portName, baudRate, autoOpen: false })
+  await new Promise((resolve, reject) => {
+    let settled = false
+    const timeout = setTimeout(() => finish(new Error('Printer Bluetooth tidak merespons. Periksa koneksi, lalu coba lagi.')), 15000)
+    const finish = (error) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timeout)
+      if (!error) {
+        resolve()
+      } else if (port.isOpen) {
+        port.close(() => reject(error))
+      } else {
+        reject(error)
+      }
+    }
+    port.on('error', finish)
+    port.open((openError) => {
+      if (openError) return finish(new Error(`Port Bluetooth gagal dibuka: ${openError.message}`))
+      port.write(receipt, (writeError) => {
+        if (writeError) return finish(new Error(`Nota gagal dikirim ke printer: ${writeError.message}`))
+        port.drain((drainError) => {
+          if (drainError) return finish(new Error(`Pengiriman nota terputus: ${drainError.message}`))
+          port.close((closeError) => {
+            if (closeError) finish(new Error(`Koneksi printer gagal ditutup: ${closeError.message}`))
+            else finish()
+          })
+        })
+      })
+    })
+  })
 }
 
 async function printThermalReceipt(event, { token, rental_id }) {
@@ -1055,7 +1223,46 @@ async function printThermalReceipt(event, { token, rental_id }) {
     throw new Error('Jendela nota tidak tersedia untuk dicetak.')
   }
   const rentalId = integer(rental_id, 'ID transaksi', { min: 1 })
-  if (!one('SELECT id FROM rentals WHERE id = ?', [rentalId])) throw new Error('Transaksi sewa tidak ditemukan.')
+  const rental = one(
+    `SELECT r.*, c.full_name AS customer_name, c.phone AS customer_phone
+     FROM rentals r JOIN customers c ON c.id = r.customer_id WHERE r.id = ?`,
+    [rentalId],
+  )
+  if (!rental) throw new Error('Transaksi sewa tidak ditemukan.')
+  const connectionType = one("SELECT setting_value FROM app_settings WHERE setting_key = 'thermal_connection_type'")?.setting_value || 'windows'
+  const paperWidth = Number(one("SELECT setting_value FROM app_settings WHERE setting_key = 'thermal_paper_width'")?.setting_value || '58')
+  if (connectionType === 'bluetooth') {
+    const bluetoothPort = one("SELECT setting_value FROM app_settings WHERE setting_key = 'thermal_bluetooth_port'")?.setting_value
+    const bluetoothBaudRate = Number(one("SELECT setting_value FROM app_settings WHERE setting_key = 'thermal_bluetooth_baud_rate'")?.setting_value || '9600')
+    if (!bluetoothPort) throw new Error('Pilih port Bluetooth terlebih dahulu di menu Printer Thermal.')
+    const ports = await SerialPort.list()
+    if (!ports.some((port) => port.path.toUpperCase() === bluetoothPort.toUpperCase())) {
+      throw new Error('Port Bluetooth tidak tersedia. Periksa pemasangan printer di Windows, lalu muat ulang daftar port.')
+    }
+    const device = one(
+      `SELECT model_snapshot AS model, imei_snapshot, capacity_snapshot AS capacity_gb,
+       color_snapshot AS color, accessories_snapshot FROM rental_items WHERE rental_id = ?`,
+      [rentalId],
+    )
+    const payments = all('SELECT * FROM payments WHERE rental_id = ? ORDER BY paid_at', [rentalId])
+    const returnRecord = one('SELECT * FROM returns WHERE rental_id = ?', [rentalId])
+    const receipt = createThermalReceipt({
+      rental: {
+        ...rental,
+        paidRent: one("SELECT COALESCE(SUM(amount), 0) AS total FROM payments WHERE rental_id = ? AND kind = 'rent'", [rentalId]).total,
+        paidDeposit: one("SELECT COALESCE(SUM(amount), 0) AS total FROM payments WHERE rental_id = ? AND kind = 'deposit'", [rentalId]).total,
+      },
+      customer: { full_name: rental.customer_name, phone: rental.customer_phone },
+      device,
+      payments,
+      returnRecord,
+      paperWidth,
+    })
+    await printBluetoothReceipt(bluetoothPort, bluetoothBaudRate, receipt)
+    await transaction(() => logActivity(session, 'Mencetak nota Bluetooth langsung', 'rental', rentalId))
+    return true
+  }
+  if (connectionType !== 'windows') throw new Error('Jenis koneksi printer tersimpan tidak valid. Simpan ulang pengaturan printer.')
   const printerName = one("SELECT setting_value FROM app_settings WHERE setting_key = 'thermal_printer_name'")?.setting_value
   if (!printerName) throw new Error('Pilih printer thermal terlebih dahulu di menu Printer.')
   const printers = await event.sender.getPrintersAsync()
@@ -1101,6 +1308,7 @@ function registerIpc() {
   ipcMain.handle('customer:save', saveCustomer)
   ipcMain.handle('customer:archive', archiveCustomer)
   ipcMain.handle('rental:create', createRental)
+  ipcMain.handle('rental:update', updateRental)
   ipcMain.handle('rental:payment', addPayment)
   ipcMain.handle('rental:return', processReturn)
   ipcMain.handle('reservation:create', createReservation)

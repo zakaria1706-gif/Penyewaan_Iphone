@@ -194,6 +194,10 @@ td small { display: block; margin-top: 4px; color: #9ca5b1; font-size: 9px; }
 .activity-report { margin-top: 15px; }
 .modal-backdrop { position: fixed; inset: 0; z-index: 12; display: grid; place-items: center; overflow: auto; padding: 24px; background: #1c273966; }
 .receipt-modal { width: min(720px, 100%); max-height: calc(100vh - 48px); overflow: auto; padding: 22px; border: 1px solid #e8ebf1; border-radius: 12px; background: #fff; box-shadow: 0 20px 70px #15243e35; }
+.rental-edit-modal { width: min(620px, 100%); }
+.rental-edit-modal>.form-panel { padding-top: 16px; }
+.rental-edit-modal .quote-panel { margin: 14px 0; padding: 12px; }
+.rental-edit-modal .form-actions { justify-content: flex-end; }
 .receipt-heading { display: flex; align-items: center; justify-content: space-between; padding-bottom: 15px; border-bottom: 1px solid #edf0f4; }
 .receipt-heading>div { display: flex; align-items: center; gap: 9px; color: #344158; }
 .receipt-heading b, .receipt-heading small { display: block; }

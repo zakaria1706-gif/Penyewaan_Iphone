@@ -44,8 +44,8 @@ Konfigurasi debug menjalankan Vite dan Electron, lalu menghubungkan debugger ke 
 
 - Inventaris unit per IMEI: pindai barcode melalui webcam atau input IMEI manual, isi otomatis nilai IMEI yang lolos pemeriksaan digit, dan cegah IMEI ganda; model, kapasitas, warna, nomor seri, kondisi, kesehatan baterai, tarif, deposit, aksesori, dan status tercatat per unit.
 - Data pelanggan: identitas, kontak darurat, alamat, dokumen identitas, status, dan riwayat sewa.
-- Transaksi sewa dengan paket tetap 1, 6, 12, atau 24 jam, diskon nominal rupiah, DP/pelunasan, deposit, metode pembayaran tunai/transfer/QRIS/kartu, invoice, dan bukti serah terima.
-- Pengaturan printer thermal Windows untuk kertas 58 atau 80 mm dan pencetakan nota langsung ke printer terpilih. Printer Bluetooth perlu dipasangkan dan ditambahkan di Windows terlebih dahulu.
+- Transaksi sewa dengan paket tetap 1, 6, 12, atau 24 jam, diskon nominal rupiah, DP/pelunasan, deposit, metode pembayaran tunai/transfer/QRIS/kartu, invoice, dan bukti serah terima. Admin dapat mengedit transaksi aktif; riwayat pembayaran tetap dipertahankan dan unit/jadwal diperiksa agar tidak bentrok.
+- Pengaturan printer thermal Windows atau Bluetooth langsung untuk kertas 58 atau 80 mm. Bluetooth langsung mengirim ESC/POS melalui port COM keluar dengan kecepatan serial yang dapat dipilih (printer Bluetooth Classic harus dipasangkan di Windows); nota mencantumkan tanggal dan pukul pengembalian.
 - Pengembalian unit: pemeriksaan IMEI/aksesori, kondisi, foto, denda, biaya kerusakan, potongan/refund deposit, dan status unit.
 - Reservasi paket 1, 6, 12, atau 24 jam dengan pemeriksaan bentrok, kalender bulanan, dashboard jatuh tempo/terlambat, laporan Excel (.xlsx) dan PDF, serta backup database.
 - Akun admin/kasir, password scrypt-hash, pembatasan percobaan login, hak akses, dan catatan aktivitas.
