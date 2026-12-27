@@ -48,7 +48,7 @@ Konfigurasi debug menjalankan Vite dan Electron, lalu menghubungkan debugger ke 
 - Pengaturan printer thermal Windows atau Bluetooth langsung untuk kertas 58 atau 80 mm. Bluetooth langsung mengirim ESC/POS melalui port COM keluar dengan kecepatan serial yang dapat dipilih (printer Bluetooth Classic harus dipasangkan di Windows); nota mencantumkan tanggal dan pukul pengembalian.
 - Pengembalian unit: pemeriksaan IMEI/aksesori, kondisi, foto, denda, biaya kerusakan, dan status unit. Informasi deposit pada data historis tetap tersimpan di database, tetapi tidak ditampilkan atau ditawarkan untuk transaksi baru.
 - Reservasi paket 1, 6, 12, atau 24 jam dengan pemeriksaan bentrok, kalender bulanan, dashboard jatuh tempo/terlambat, laporan Excel (.xlsx) dan PDF, serta backup database.
-- Akun super admin/admin/kasir, password scrypt-hash, pembatasan percobaan login, hak akses, dan catatan aktivitas. Semua akun admin yang sudah ada dipromosikan menjadi super admin saat pembaruan pertama; akun pertama pada instalasi baru juga menjadi super admin. Super admin memiliki akses penuh dan mengelola akun super admin.
+- Akun super admin/admin/kasir, password scrypt-hash, pembatasan percobaan login, hak akses, dan catatan aktivitas. Semua akun admin yang sudah ada dipromosikan menjadi super admin saat pembaruan pertama; akun pertama pada instalasi baru juga menjadi super admin. Super admin memiliki akses penuh dan dapat menghapus transaksi sewa/reservasi secara permanen; rincian pembayaran, perpanjangan, dan pengembalian yang terkait ikut dihapus, sementara data unit, pelanggan, dan audit log dipertahankan.
 - Tema gelap kontras lembut, tampilan yang menyesuaikan ukuran layar, dan ukuran jendela awal yang mengikuti area layar komputer.
 
 ## Aturan perhitungan

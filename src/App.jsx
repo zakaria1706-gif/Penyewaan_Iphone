@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import {
   ArrowRight, BarChart3, CalendarDays, Check, CheckCircle2,
   ChevronLeft, ChevronRight, CircleHelp, ClipboardCheck, ClipboardList, CreditCard,
@@ -580,7 +581,7 @@ function NewRental({ data, execute, token, role, busy, onSelectRental, notify, p
         <div className="quote-note">Pembayaran awal dicatat satu kali. Sisa pembayaran dapat dilunasi dari riwayat transaksi.</div>
       </aside>
     </div>
-    {customerDialogOpen && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setCustomerDialogOpen(false) }}>
+    {customerDialogOpen && createPortal(<div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setCustomerDialogOpen(false) }}>
       <section className="receipt-modal rental-edit-modal" role="dialog" aria-modal="true" aria-labelledby="new-customer-title">
         <div className="receipt-heading"><div><Users size={19} /><span><b id="new-customer-title">Pelanggan baru</b><small>NIK belum terdaftar. Lengkapi data diri untuk melanjutkan sewa.</small></span></div><button type="button" className="icon-button" aria-label="Tutup" onClick={() => setCustomerDialogOpen(false)}><X size={18} /></button></div>
         <form className="form-panel" onSubmit={createCustomer}>
@@ -594,7 +595,7 @@ function NewRental({ data, execute, token, role, busy, onSelectRental, notify, p
           <div className="form-actions"><button type="button" className="button secondary" onClick={() => setCustomerDialogOpen(false)}>Batal</button><button className="button primary" disabled={busy}><Check size={15} /> Simpan pelanggan</button></div>
         </form>
       </section>
-    </div>}
+    </div>, document.body)}
   </>
 }
 
@@ -792,6 +793,10 @@ function Rentals({ data, execute, token, role, busy, onSelectRental }) {
     }), 'Pembayaran berhasil dicatat.')
     setPaymentDrafts((current) => ({ ...current, [rental.id]: '' }))
   }
+  const removeRental = async (rental) => {
+    if (!window.confirm(`Hapus permanen transaksi sewa ${rental.code} beserta semua pembayaran, perpanjangan, data pengembalian, dan reservasi terkait? Data unit, pelanggan, dan audit log tetap disimpan. Tindakan ini tidak dapat dibatalkan.`)) return
+    await execute(() => window.rentalApi.deleteRental({ token, rental_id: rental.id }), 'Transaksi sewa dan rincian terkait berhasil dihapus.')
+  }
   return <>
     <PageHeading eyebrow="PENYEWAAN" title="Transaksi & riwayat sewa" subtitle="Pantau pembayaran, masa sewa, dan unit yang sedang dipinjam." />
     <section className="panel table-panel"><div className="panel-heading"><div><h2>Semua transaksi <span className="count-pill">{filtered.length}</span></h2><p>Klik transaksi untuk melihat invoice dan bukti serah terima.</p></div><div className="search-box"><Search size={16} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Kode, pelanggan, atau IMEI…" /></div></div>
@@ -820,7 +825,7 @@ function Rentals({ data, execute, token, role, busy, onSelectRental }) {
           <select aria-label="Metode pembayaran" value={paymentMethods[rental.id] || rental.payment_method || 'cash'} onChange={(event) => setPaymentMethods((current) => ({ ...current, [rental.id]: event.target.value }))}>{Object.entries(paymentLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select>
           <button className="button small-button" disabled={busy || !selectedKind} onClick={() => pay(rental, selectedKind)}>Catat</button>
         </div> : <span className="muted">Lunas</span>}{returnRecord?.outstanding_fee > 0 && <small>Sisa biaya kembali {money(returnRecord.outstanding_fee)}</small>}</td>
-        <td><div className="button-row">{rental.status === 'active' && rental.schedule_mode === 'time' && <button className="button secondary small-button" disabled={busy} onClick={() => setExtendingRental(rental)}><CalendarDays size={13} /> Tambah waktu</button>}{hasAdminAccess(role) && rental.status === 'active' && <button className="button secondary small-button" disabled={busy} onClick={() => setEditingRental(rental)}><Pencil size={13} /> Edit</button>}</div></td>
+        <td><div className="button-row">{rental.status === 'active' && rental.schedule_mode === 'time' && <button className="button secondary small-button" disabled={busy} onClick={() => setExtendingRental(rental)}><CalendarDays size={13} /> Tambah waktu</button>}{hasAdminAccess(role) && rental.status === 'active' && <button className="button secondary small-button" disabled={busy} onClick={() => setEditingRental(rental)}><Pencil size={13} /> Edit</button>}{role === 'super_admin' && <button className="button danger-outline small-button" disabled={busy} onClick={() => removeRental(rental)}><Trash2 size={13} /> Hapus</button>}</div></td>
       </tr>
       })}</tbody></table></div>
       {!filtered.length && <EmptyState title="Belum ada transaksi sewa" subtitle="Transaksi sewa baru akan tercatat di sini." />}
@@ -919,7 +924,7 @@ function Returns({ data, execute, token, notify, busy }) {
   </>
 }
 
-function Reservations({ data, execute, token, busy, onConvert }) {
+function Reservations({ data, execute, token, role, busy, onConvert }) {
   const [customerId, setCustomerId] = useState('')
   const [deviceId, setDeviceId] = useState('')
   const [period, setPeriod] = useState('one_hour')
@@ -948,16 +953,20 @@ function Reservations({ data, execute, token, busy, onConvert }) {
     if (!window.confirm(`Batalkan reservasi ${reservation.code}?`)) return
     await execute(() => window.rentalApi.cancelReservation({ token, id: reservation.id }), 'Reservasi dibatalkan.')
   }
+  const removeReservation = async (reservation) => {
+    if (!window.confirm(`Hapus permanen reservasi ${reservation.code}? Data sewa terkait tidak akan dihapus. Tindakan ini tidak dapat dibatalkan.`)) return
+    await execute(() => window.rentalApi.deleteReservation({ token, id: reservation.id }), 'Reservasi berhasil dihapus.')
+  }
   return <>
     <PageHeading eyebrow="RESERVASI" title="Kalender & reservasi" subtitle="Lihat masa sewa, jadwal pengembalian, unit tersedia, dan pemesanan mendatang." />
     <div className="management-grid reservation-grid">
-      <section className="panel table-panel"><div className="panel-heading"><div><h2>Reservasi aktif</h2><p>Jadwal unit yang telah dikonfirmasi.</p></div></div>
-        {data.reservations.filter((item) => item.status === 'confirmed').length ? <div className="table-scroll"><table><thead><tr><th>KODE</th><th>PELANGGAN</th><th>UNIT</th><th>JADWAL</th><th></th></tr></thead><tbody>{data.reservations.filter((item) => item.status === 'confirmed').map((reservation) => {
+      <section className="panel table-panel"><div className="panel-heading"><div><h2>Semua reservasi <span className="count-pill">{data.reservations.length}</span></h2><p>Reservasi aktif, selesai, dan dibatalkan.</p></div></div>
+        {data.reservations.length ? <div className="table-scroll"><table><thead><tr><th>KODE</th><th>PELANGGAN</th><th>UNIT</th><th>JADWAL</th><th>STATUS</th><th></th></tr></thead><tbody>{data.reservations.map((reservation) => {
           const device = data.devices.find((item) => item.id === reservation.device_id)
           const customer = data.customers.find((item) => item.id === reservation.customer_id)
           const duration = reservation.schedule_mode === 'time' ? calculateRentalMinutes(reservation.start_at, reservation.end_at) : null
           const packageLabel = duration === null ? 'Jadwal lama' : Object.values(rentalPackages).find((item) => item.durationMinutes === duration)?.label || 'Jadwal lama'
-          return <tr key={reservation.id}><td className="strong">{reservation.code}</td><td>{customer?.full_name}</td><td>{device?.model} · {device?.imei}</td><td>{reservation.schedule_mode === 'time' ? `${dateTimeLabel(reservation.start_at)} – ${dateTimeLabel(reservation.end_at)}` : `${dateLabel(reservation.start_date)} – ${dateLabel(reservation.end_date)}`}<small>{packageLabel}</small></td><td><div className="button-row"><button className="button small-button" onClick={() => onConvert(reservation)}>Buat sewa</button><button className="button danger-outline small-button" disabled={busy} onClick={() => cancel(reservation)}>Batalkan</button></div></td></tr>
+          return <tr key={reservation.id}><td className="strong">{reservation.code}</td><td>{customer?.full_name}</td><td>{device?.model} · {device?.imei}</td><td>{reservation.schedule_mode === 'time' ? `${dateTimeLabel(reservation.start_at)} – ${dateTimeLabel(reservation.end_at)}` : `${dateLabel(reservation.start_date)} – ${dateLabel(reservation.end_date)}`}<small>{packageLabel}</small></td><td><StatusBadge value={reservation.status} label={reservation.status === 'confirmed' ? 'Aktif' : reservation.status === 'fulfilled' ? 'Selesai' : 'Dibatalkan'} /></td><td><div className="button-row">{reservation.status === 'confirmed' && <><button className="button small-button" onClick={() => onConvert(reservation)}>Buat sewa</button><button className="button danger-outline small-button" disabled={busy} onClick={() => cancel(reservation)}>Batalkan</button></>}{role === 'super_admin' && <button className="button danger-outline small-button" disabled={busy} onClick={() => removeReservation(reservation)}><Trash2 size={13} /> Hapus</button>}</div></td></tr>
         })}</tbody></table></div> : <EmptyState title="Belum ada reservasi" subtitle="Buat reservasi pada formulir di sebelah." />}
       </section>
       <form className="panel form-panel" onSubmit={submit}><div className="panel-heading"><div><h2>Reservasi unit</h2><p>Ketersediaan diperiksa ulang saat disimpan.</p></div><CalendarDays size={20} /></div>
@@ -1424,7 +1433,7 @@ function App() {
     case 'Sewa Baru': content = <NewRental data={data} execute={execute} token={user.token} role={user.role} busy={busy} onSelectRental={selectRental} notify={setNotice} prefill={rentalDraft} onComplete={() => setRentalDraft(null)} />; break
     case 'Transaksi & Riwayat': content = <Rentals data={data} execute={execute} token={user.token} role={user.role} busy={busy} onSelectRental={selectRental} />; break
     case 'Pengembalian': content = <Returns data={data} execute={execute} token={user.token} notify={setNotice} busy={busy} />; break
-    case 'Kalender': content = <><Reservations data={data} execute={execute} token={user.token} busy={busy} onConvert={(reservation) => { setRentalDraft(reservation); setPage('Sewa Baru') }} /><Calendar data={data} onSelectRental={selectRental} /></>; break
+    case 'Kalender': content = <><Reservations data={data} execute={execute} token={user.token} role={user.role} busy={busy} onConvert={(reservation) => { setRentalDraft(reservation); setPage('Sewa Baru') }} /><Calendar data={data} onSelectRental={selectRental} /></>; break
     case 'Riwayat & Laporan': content = hasAdminAccess(user.role) ? <Reports data={data} execute={execute} token={user.token} role={user.role} /> : null; break
     case 'Maintenance': content = hasAdminAccess(user.role) ? <Maintenance data={data} execute={execute} token={user.token} busy={busy} /> : null; break
     case 'Pengguna & Aktivitas': content = hasAdminAccess(user.role) ? <UsersPage data={data} execute={execute} token={user.token} currentUser={user} busy={busy} /> : null; break

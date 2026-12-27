@@ -9,6 +9,7 @@ const { migrateHourlyRentalSchema } = require('../shared/hourly-schema-migration
 const { migrateProductFeatures } = require('../shared/product-feature-migration.cjs')
 const { migrateUserRoles } = require('../shared/user-role-migration.cjs')
 const { effectiveRole, hasRole } = require('../shared/user-role-policy.cjs')
+const { deleteRentalRecords, deleteReservationRecord } = require('../shared/transaction-deletion.cjs')
 const { passwordMaterial, resetAdminCredentials, validateNewPassword } = require('../shared/admin-password-recovery.cjs')
 const { SerialPort } = require('serialport')
 const { createThermalReceipt } = require('../shared/thermal-receipt.cjs')
@@ -343,6 +344,12 @@ function requireSession(event, token, roles = ['admin', 'cashier']) {
     userSessions.delete(token)
     throw new Error('Akun tidak aktif atau sesi telah dicabut. Silakan masuk kembali.')
   }
+  return session
+}
+
+function requireSuperAdmin(event, token) {
+  const session = requireSession(event, token)
+  if (session.role !== 'super_admin') throw new Error('Tindakan ini hanya dapat dilakukan oleh super admin.')
   return session
 }
 
@@ -1119,6 +1126,40 @@ async function cancelReservation(event, { token, id }) {
   })
 }
 
+async function deleteRental(event, { token, rental_id }) {
+  const session = requireSuperAdmin(event, token)
+  const rentalId = integer(rental_id, 'ID transaksi', { min: 1 })
+  const deleted = await transaction(() => {
+    const result = deleteRentalRecords(rentalId, { one, run })
+    logActivity(session, 'Menghapus transaksi sewa', 'rental', rentalId, result.code)
+    if (result.deletedReservation) {
+      logActivity(session, 'Menghapus reservasi terkait', 'reservation', result.deletedReservation.id, result.deletedReservation.code)
+    }
+    return result
+  })
+  if (deleted.photoName) {
+    if (!attachmentNamePattern.test(deleted.photoName)) {
+      throw new Error(`Transaksi ${deleted.code} telah dihapus, tetapi nama foto pengembaliannya tidak valid sehingga file tidak dihapus.`)
+    }
+    try {
+      await fs.unlink(path.join(attachmentDirectory(), deleted.photoName))
+    } catch (error) {
+      if (error.code !== 'ENOENT') {
+        throw new Error(`Transaksi ${deleted.code} telah dihapus, tetapi foto pengembaliannya gagal dihapus: ${error.message}`)
+      }
+    }
+  }
+}
+
+async function deleteReservation(event, { token, id }) {
+  const session = requireSuperAdmin(event, token)
+  const reservationId = integer(id, 'ID reservasi', { min: 1 })
+  await transaction(() => {
+    const reservation = deleteReservationRecord(reservationId, { one, run })
+    logActivity(session, 'Menghapus reservasi', 'reservation', reservationId, reservation.code)
+  })
+}
+
 async function saveMaintenance(event, { token, device_id, description, cost }) {
   const session = requireSession(event, token, ['admin'])
   const deviceId = integer(device_id, 'Unit', { min: 1 })
@@ -1472,12 +1513,14 @@ function registerIpc() {
   ipcMain.handle('customer:create-for-rental', createRentalCustomer)
   ipcMain.handle('customer:archive', archiveCustomer)
   ipcMain.handle('rental:create', createRental)
+  ipcMain.handle('rental:delete', deleteRental)
   ipcMain.handle('rental:update', updateRental)
   ipcMain.handle('rental:extend', extendRental)
   ipcMain.handle('rental:payment', addPayment)
   ipcMain.handle('rental:return', processReturn)
   ipcMain.handle('reservation:create', createReservation)
   ipcMain.handle('reservation:cancel', cancelReservation)
+  ipcMain.handle('reservation:delete', deleteReservation)
   ipcMain.handle('maintenance:create', saveMaintenance)
   ipcMain.handle('maintenance:complete', completeMaintenance)
   ipcMain.handle('user:create', createUser)

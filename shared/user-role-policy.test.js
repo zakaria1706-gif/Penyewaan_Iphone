@@ -11,4 +11,5 @@ test('super admins inherit admin access without being treated as cashiers', () =
   assert.equal(hasRole('super_admin', ['admin']), true)
   assert.equal(hasRole('super_admin', ['cashier']), false)
   assert.equal(hasRole('cashier', ['admin']), false)
+  assert.equal(hasRole('admin', ['super_admin']), false)
 })
