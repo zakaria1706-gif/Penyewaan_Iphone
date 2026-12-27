@@ -1284,7 +1284,7 @@ function App() {
         ? <button className="button primary" onClick={installUpdate}><Download size={13} /> Pasang</button>
         : <button className="button secondary" onClick={checkForUpdates} disabled={['checking', 'downloading'].includes(updateStatus.state)}><RefreshCw size={13} /> Cek update</button>}</div>}
       <span className="top-avatar">{user.username.slice(0, 1).toUpperCase()}</span></div></header>
-      <div className="content">{content}</div>
+      <div className="content page-transition" key={page}>{content}</div>
     </main>
     {notice && <div className="toast" role="status"><CheckCircle2 size={17} />{notice}<button className="icon-button" aria-label="Tutup notifikasi" onClick={() => setNotice('')}><X size={15} /></button></div>}
     {selectedRental && <RentalReceipt rental={data.rentals.find((item) => item.id === selectedRental.id) || selectedRental} data={data} onClose={() => setSelectedRental(null)} token={user.token} notify={setNotice} />}
